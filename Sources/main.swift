@@ -1,0 +1,732 @@
+import Cocoa
+import WebKit
+import Carbon.HIToolbox
+
+// Window-server calls that set how strongly a see-through window blurs what is
+// behind it. AppKit has no public control for the blur amount; terminal apps
+// use these same calls for their adjustable background blur.
+@_silgen_name("CGSMainConnectionID")
+func CGSMainConnectionID() -> Int32
+@_silgen_name("CGSSetWindowBackgroundBlurRadius")
+func CGSSetWindowBackgroundBlurRadius(_ connection: Int32, _ window: Int, _ radius: Int) -> Int32
+
+let appName = "Glass Chat"
+let debugLog = ProcessInfo.processInfo.environment["GLASS_DEBUG_LOG"] != nil
+func dlog(_ items: Any...) {
+    guard debugLog else { return }
+    print("GLASS_LOG", items.map { "\($0)" }.joined(separator: " "))
+    fflush(stdout)
+}
+func short(_ url: URL?) -> String {
+    guard let url = url else { return "nil" }
+    return (url.scheme ?? "") + "://" + (url.host ?? "") + url.path
+}
+let homeURL = URL(string: "https://chatgpt.com/")!
+
+/// Hosts that stay inside the window when a link or popup points at them.
+/// Everything else opens in the default browser.
+let inAppHostSuffixes = [
+    "chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "auth0.com",
+    "accounts.google.com", "appleid.apple.com", "login.microsoftonline.com", "login.live.com",
+]
+
+func staysInApp(_ url: URL?) -> Bool {
+    guard let url = url, let host = url.host?.lowercased() else { return true }
+    if url.scheme != "https" && url.scheme != "http" { return true }
+    return inAppHostSuffixes.contains { host == $0 || host.hasSuffix("." + $0) }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
+    WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler
+{
+    var window: NSWindow!
+    var webView: WKWebView!
+    var hotKeyRef: EventHotKeyRef?
+    var downloadTargets: [ObjectIdentifier: URL] = [:]
+    var popups: [NSWindow] = []
+    var loadingObservation: NSKeyValueObservation?
+
+    let listener = Listener()
+    var ranListenTests = false
+    var statusLabel: NSTextField!
+    var listenItem: NSMenuItem!
+    var autoListenItem: NSMenuItem!
+    var voiceStopItem: NSMenuItem!
+    var autoSendItem: NSMenuItem!
+
+
+    var root: NSView!
+    var backdrop: NSView?
+    var leading: NSLayoutConstraint!
+    var sidebarWidth: CGFloat = 0
+    var sidebarItem: NSMenuItem!
+    var zenItem: NSMenuItem!
+    var styleItems: [NSMenuItem] = []
+
+    let defaults = UserDefaults.standard
+
+    /// How solid the page's own background colour is, 0 (clear) to 100.
+    var glassPercent: Double {
+        get { defaults.object(forKey: "baseOpacity") as? Double ?? 0 }
+        set { defaults.set(newValue, forKey: "baseOpacity") }
+    }
+    var sidebarHidden: Bool {
+        get { defaults.object(forKey: "sidebarHidden") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "sidebarHidden") }
+    }
+    var zen: Bool {
+        get { defaults.object(forKey: "zen") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "zen") }
+    }
+    var autoListen: Bool {
+        get { defaults.bool(forKey: "autoListen") }
+        set { defaults.set(newValue, forKey: "autoListen") }
+    }
+    var stopOnVoice: Bool {
+        get { defaults.object(forKey: "stopOnVoice") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "stopOnVoice") }
+    }
+    var autoSend: Bool {
+        get { defaults.bool(forKey: "autoSend") }
+        set { defaults.set(newValue, forKey: "autoSend") }
+    }
+    /// 0 frosted, 1 liquid glass, 2 clear liquid glass, 3 adjustable blur
+    var glassStyle: Int {
+        get { defaults.object(forKey: "glassStyleV2") as? Int ?? 3 }
+        set { defaults.set(newValue, forKey: "glassStyleV2") }
+    }
+    /// Blur strength for the adjustable style, 0 (none) to 60.
+    var blurRadius: Double {
+        get { defaults.object(forKey: "blurRadius") as? Double ?? 8 }
+        set { defaults.set(newValue, forKey: "blurRadius") }
+    }
+
+    // MARK: Launch
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildWindow()
+        buildMenu()
+        setUpListener()
+        registerHotKey()
+        let start = ProcessInfo.processInfo.environment["GLASS_DEBUG_URL"].flatMap(URL.init(string:)) ?? homeURL
+        webView.load(URLRequest(url: start))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    // MARK: Window
+
+    func buildWindow() {
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.title = appName
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 420, height: 400)
+        window.delegate = self
+
+        root = NSView()
+        root.wantsLayer = true
+        // A nearly invisible fill, so clicks on clear areas still reach the window.
+        root.layer?.backgroundColor = NSColor(white: 0.5, alpha: 0.02).cgColor
+        window.contentView = root
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        config.preferences.isElementFullscreenEnabled = true
+        config.userContentController.add(self, name: "glass")
+        installGlassScript(into: config.userContentController)
+
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = .clear
+        webView.isInspectable = true
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(webView)
+
+        // Keep the page below the title bar so the traffic lights stay clear
+        // and the bar remains a drag handle.
+        let guide = window.contentLayoutGuide as! NSLayoutGuide
+        leading = webView.leadingAnchor.constraint(equalTo: root.leadingAnchor)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: guide.topAnchor),
+            leading,
+            webView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        applyGlassStyle()
+
+        // A small spinner in the title bar while a page is loading, so the
+        // clear window never looks dead during sign-in redirects.
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            spinner.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
+        ])
+        statusLabel = NSTextField(labelWithString: "")
+        statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(statusLabel)
+        NSLayoutConstraint.activate([
+            statusLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            statusLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 7),
+        ])
+
+        loadingObservation = webView.observe(\.isLoading, options: [.initial, .new]) { view, _ in
+            if view.isLoading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        }
+
+        window.center()
+        window.setFrameAutosaveName("GlassChatMainWindow")
+    }
+
+    func installGlassScript(into controller: WKUserContentController) {
+        controller.removeAllUserScripts()
+        let source = glassScript
+            .replacingOccurrences(of: "__ALPHA__", with: String(Int(glassPercent)))
+            .replacingOccurrences(of: "__ZEN__", with: zen ? "true" : "false")
+        controller.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    /// Swaps the material behind the page.
+    func applyGlassStyle() {
+        backdrop?.removeFromSuperview()
+        backdrop = nil
+        var view: NSView?
+        switch glassStyle {
+        case 1, 2:
+            if #available(macOS 26.0, *) {
+                let glass = NSGlassEffectView()
+                glass.style = glassStyle == 2 ? .clear : .regular
+                glass.cornerRadius = 0
+                view = glass
+            } else {
+                fallthrough
+            }
+        case 0:
+            let frost = NSVisualEffectView()
+            frost.material = .hudWindow
+            frost.blendingMode = .behindWindow
+            frost.state = .active
+            view = frost
+        default:
+            view = nil
+        }
+        if let view = view {
+            view.frame = root.bounds
+            view.autoresizingMask = [.width, .height]
+            root.addSubview(view, positioned: .below, relativeTo: webView)
+            backdrop = view
+        }
+        let radius = glassStyle == 3 ? Int(blurRadius) : 0
+        let status = CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), window.windowNumber, radius)
+        if ProcessInfo.processInfo.environment["GLASS_DEBUG_SNAPSHOT"] != nil {
+            print("GLASS_BLUR radius", radius, "status", status)
+        }
+        window.invalidateShadow()
+        for (i, item) in styleItems.enumerated() { item.state = i == glassStyle ? .on : .off }
+    }
+
+    /// Slides the page left so the sidebar sits outside the window.
+    func applySidebar() {
+        leading.constant = sidebarHidden ? -sidebarWidth : 0
+        sidebarItem?.title = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.webView === webView, message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
+              let px = body["sidebar"] as? Double else { return }
+        sidebarWidth = CGFloat(max(0, min(px, 420)))
+        applySidebar()
+    }
+
+    // MARK: Menu
+
+    func buildMenu() {
+        let main = NSMenu()
+
+        let app = NSMenu()
+        app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        others.keyEquivalentModifierMask = [.command, .option]
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(submenu(app, title: appName))
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(submenu(edit, title: "Edit"))
+
+        let view = NSMenu(title: "View")
+        let label = view.addItem(withTitle: "Background Opacity", action: nil, keyEquivalent: "")
+        label.isEnabled = false
+        view.addItem(sliderItem(value: glassPercent, max: 100, action: #selector(opacityChanged(_:))))
+        let blurLabel = view.addItem(withTitle: "Blur", action: nil, keyEquivalent: "")
+        blurLabel.isEnabled = false
+        view.addItem(sliderItem(value: blurRadius, max: 60, action: #selector(blurChanged(_:))))
+        let styleMenu = NSMenu(title: "Glass Style")
+        for (i, name) in ["Frosted (fixed)", "Liquid Glass", "Clear Liquid Glass", "Adjustable Blur"].enumerated() {
+            let item = styleMenu.addItem(withTitle: name, action: #selector(chooseStyle(_:)), keyEquivalent: "")
+            item.tag = i
+            item.state = i == glassStyle ? .on : .off
+            styleItems.append(item)
+        }
+        view.addItem(submenu(styleMenu, title: "Glass Style"))
+        view.addItem(.separator())
+        sidebarItem = view.addItem(withTitle: "Show Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
+        sidebarItem.keyEquivalentModifierMask = [.command, .shift]
+        zenItem = view.addItem(withTitle: "Zen Mode", action: #selector(toggleZen), keyEquivalent: "z")
+        zenItem.keyEquivalentModifierMask = [.command, .control]
+        zenItem.state = zen ? .on : .off
+        applySidebar()
+        view.addItem(.separator())
+        view.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n")
+        view.addItem(withTitle: "Reload", action: #selector(reloadPage), keyEquivalent: "r")
+        view.addItem(withTitle: "Back", action: #selector(goBack), keyEquivalent: "[")
+        view.addItem(withTitle: "Forward", action: #selector(goForward), keyEquivalent: "]")
+        view.addItem(.separator())
+        view.addItem(withTitle: "Actual Size", action: #selector(zoomReset), keyEquivalent: "0")
+        view.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "+")
+        view.addItem(withTitle: "Zoom Out", action: #selector(zoomOut), keyEquivalent: "-")
+        main.addItem(submenu(view, title: "View"))
+
+        let listen = NSMenu(title: "Listen")
+        listenItem = listen.addItem(withTitle: "Start Recording", action: #selector(toggleListening), keyEquivalent: "r")
+        listenItem.keyEquivalentModifierMask = [.control, .option]
+        let discard = listen.addItem(withTitle: "Discard Recording", action: #selector(cancelListening), keyEquivalent: "\u{8}")
+        discard.keyEquivalentModifierMask = [.control, .option]
+        listen.addItem(.separator())
+        autoListenItem = listen.addItem(withTitle: "Record Automatically When Sound Plays", action: #selector(toggleAutoListen), keyEquivalent: "")
+        voiceStopItem = listen.addItem(withTitle: "Stop When I Speak", action: #selector(toggleVoiceStop), keyEquivalent: "")
+        autoSendItem = listen.addItem(withTitle: "Send to ChatGPT Automatically", action: #selector(toggleAutoSend), keyEquivalent: "")
+        main.addItem(submenu(listen, title: "Listen"))
+
+        let win = NSMenu(title: "Window")
+        win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        win.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        win.addItem(.separator())
+        let toggle = win.addItem(withTitle: "Show or Hide \(appName)", action: #selector(toggleWindow), keyEquivalent: " ")
+        toggle.keyEquivalentModifierMask = [.control, .option]
+        main.addItem(submenu(win, title: "Window"))
+        NSApp.windowsMenu = win
+
+        NSApp.mainMenu = main
+    }
+
+    func submenu(_ menu: NSMenu, title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
+    }
+
+    func sliderItem(value: Double, max: Double, action: Selector) -> NSMenuItem {
+        let slider = NSSlider(value: value, minValue: 0, maxValue: max, target: self, action: action)
+        slider.isContinuous = true
+        slider.frame = NSRect(x: 20, y: 4, width: 190, height: 24)
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 230, height: 32))
+        box.addSubview(slider)
+        let item = NSMenuItem()
+        item.view = box
+        return item
+    }
+
+    // MARK: Actions
+
+    @objc func opacityChanged(_ sender: NSSlider) {
+        glassPercent = sender.doubleValue.rounded()
+        webView.evaluateJavaScript("window.__glass && window.__glass.setAlpha(\(Int(glassPercent)))")
+        installGlassScript(into: webView.configuration.userContentController)
+    }
+
+    // MARK: Listening
+
+    func setUpListener() {
+        listener.stopOnVoice = stopOnVoice
+        listener.onStatus = { [weak self] text, recording in
+            guard let self = self else { return }
+            self.statusLabel.stringValue = recording ? "● " + text : text
+            self.statusLabel.textColor = recording ? .systemRed : .secondaryLabelColor
+            self.listenItem.title = self.listener.state == .recording ? "Stop and Add to Chat" : "Start Recording"
+        }
+        listener.onResult = { [weak self] text in self?.addToChat(text) }
+        refreshListenMenu()
+        if autoListen { listener.setAutoListen(true) }
+    }
+
+    func refreshListenMenu() {
+        autoListenItem.state = autoListen ? .on : .off
+        voiceStopItem.state = stopOnVoice ? .on : .off
+        autoSendItem.state = autoSend ? .on : .off
+    }
+
+    @objc func toggleListening() { listener.toggle() }
+    @objc func cancelListening() { listener.cancel() }
+
+    @objc func toggleAutoListen() {
+        autoListen.toggle()
+        listener.setAutoListen(autoListen)
+        refreshListenMenu()
+    }
+
+    @objc func toggleVoiceStop() {
+        stopOnVoice.toggle()
+        listener.stopOnVoice = stopOnVoice
+        refreshListenMenu()
+    }
+
+    @objc func toggleAutoSend() {
+        autoSend.toggle()
+        refreshListenMenu()
+    }
+
+    /// Types text into ChatGPT's input box, and optionally presses send.
+    /// If the box can't be found the text goes to the clipboard instead.
+    func addToChat(_ text: String, done: ((String) -> Void)? = nil) {
+        let script = """
+            const el = document.querySelector('#prompt-textarea')
+              || document.querySelector('form [contenteditable="true"]')
+              || document.querySelector('form textarea') || document.querySelector('textarea');
+            if (!el) return 'no-input';
+            el.focus();
+            if (el.isContentEditable) {
+              const sel = getSelection(); sel.selectAllChildren(el); sel.collapseToEnd();
+            } else {
+              el.setSelectionRange(el.value.length, el.value.length);
+            }
+            const existing = el.isContentEditable ? el.innerText.trim() : el.value.trim();
+            if (!document.execCommand('insertText', false, (existing ? ' ' : '') + text)) return 'failed';
+            if (!send) return 'inserted';
+            await new Promise((r) => setTimeout(r, 500));
+            const button = document.querySelector(
+              '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label*="Send" i]');
+            if (button && !button.disabled) { button.click(); return 'sent'; }
+            return 'inserted';
+            """
+        webView.callAsyncJavaScript(script, arguments: ["text": text, "send": autoSend], in: nil, in: .page) { result in
+            var outcome = "failed"
+            if case .success(let value) = result, let value = value as? String { outcome = value }
+            if outcome == "failed" || outcome == "no-input" {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                self.statusLabel.stringValue = "Copied to the clipboard; paste it with Cmd+V"
+            }
+            dlog("addToChat:", outcome)
+            done?(outcome)
+        }
+    }
+
+    /// Checks used while developing; they run only when asked for by environment variable.
+    func runListenTests() {
+        let env = ProcessInfo.processInfo.environment
+        if let path = env["GLASS_TEST_AUDIO"] {
+            let url = URL(fileURLWithPath: path)
+            let report: (String?, String?) -> Void = { text, problem in
+                dlog("recognised:", text ?? "nil", "| problem:", problem ?? "none")
+                guard let text = text else { return }
+                self.addToChat(text) { _ in
+                    self.webView.evaluateJavaScript(
+                        "(() => { const e = document.querySelector('#prompt-textarea') || document.querySelector('textarea'); return e ? (e.isContentEditable ? e.innerText : e.value) : 'none'; })()"
+                    ) { value, _ in dlog("input now holds:", value ?? "nil") }
+                }
+            }
+            Recognizer.transcribe(url, done: report)
+        }
+        if env["GLASS_TEST_INSERT"] != nil {
+            addToChat("glass chat insert test") { _ in
+                self.webView.evaluateJavaScript(
+                    "(() => { const e = document.querySelector('#prompt-textarea') || document.querySelector('textarea'); return e ? (e.isContentEditable ? e.innerText : e.value) : 'none'; })()"
+                ) { value, _ in dlog("input now holds:", value ?? "nil") }
+            }
+        }
+        if env["GLASS_TEST_TAP"] != nil {
+            let tap = SystemAudioTap()
+            let queue = DispatchQueue(label: "glass.test")
+            var count = 0
+            var peak: Float = 0
+            do {
+                try tap.start(on: queue) { buffer in count += 1; peak = max(peak, rmsLevel(buffer)) }
+                dlog("tap started, format:", tap.format as Any)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    tap.stop()
+                    queue.sync { dlog("tap buffers:", count, "peak level:", peak) }
+                }
+            } catch { dlog("tap error:", error) }
+        }
+    }
+
+    @objc func blurChanged(_ sender: NSSlider) {
+        blurRadius = sender.doubleValue.rounded()
+        glassStyle = 3
+        applyGlassStyle()
+    }
+
+    @objc func chooseStyle(_ sender: NSMenuItem) {
+        glassStyle = sender.tag
+        applyGlassStyle()
+    }
+
+    @objc func toggleSidebar() {
+        sidebarHidden.toggle()
+        applySidebar()
+    }
+
+    @objc func toggleZen() {
+        zen.toggle()
+        zenItem.state = zen ? .on : .off
+        webView.evaluateJavaScript("window.__glass && window.__glass.setZen(\(zen))")
+        installGlassScript(into: webView.configuration.userContentController)
+    }
+
+    @objc func newChat() { webView.load(URLRequest(url: homeURL)) }
+    @objc func reloadPage() { webView.reload() }
+    @objc func goBack() { webView.goBack() }
+    @objc func goForward() { webView.goForward() }
+    @objc func zoomReset() { webView.pageZoom = 1 }
+    @objc func zoomIn() { webView.pageZoom = min(webView.pageZoom + 0.1, 3) }
+    @objc func zoomOut() { webView.pageZoom = max(webView.pageZoom - 0.1, 0.5) }
+
+    @objc func toggleWindow() {
+        if NSApp.isActive && window.isVisible && window.isKeyWindow {
+            NSApp.hide(nil)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    // MARK: Global hotkey (Control+Option+Space)
+
+    func registerHotKey() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var key = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
+            let which = key.id
+            DispatchQueue.main.async {
+                guard let app = NSApp.delegate as? AppDelegate else { return }
+                if which == 2 { app.toggleListening() } else { app.toggleWindow() }
+            }
+            return noErr
+        }, 1, &spec, nil, nil)
+        let id = EventHotKeyID(signature: OSType(0x474C_4153), id: 1)
+        let status = RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey), id,
+                                         GetApplicationEventTarget(), 0, &hotKeyRef)
+        if status != noErr { NSLog("Glass Chat: could not register the global hotkey (%d)", status) }
+        // Control+Option+R starts and stops a recording from any app.
+        var recordRef: EventHotKeyRef?
+        let recordID = EventHotKeyID(signature: OSType(0x474C_4153), id: 2)
+        RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(controlKey | optionKey), recordID,
+                            GetApplicationEventTarget(), 0, &recordRef)
+    }
+
+    // MARK: Navigation
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        dlog("action", action.navigationType.rawValue, "main:", action.targetFrame?.isMainFrame as Any,
+             "download:", action.shouldPerformDownload, short(action.request.url))
+        if action.shouldPerformDownload { return decisionHandler(.download) }
+        if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame != false,
+           !staysInApp(action.request.url), let url = action.request.url {
+            NSWorkspace.shared.open(url)
+            return decisionHandler(.cancel)
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        dlog("response", (response.response as? HTTPURLResponse)?.statusCode as Any, response.response.mimeType as Any,
+             "canShow:", response.canShowMIMEType, "main:", response.isForMainFrame, short(response.response.url))
+        decisionHandler(response.canShowMIMEType ? .allow : .download)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        dlog("popup request", action.navigationType.rawValue, short(action.request.url))
+        // Ordinary links to other sites go to the default browser.
+        if action.navigationType == .linkActivated, let url = action.request.url,
+           url.scheme == "https" || url.scheme == "http", !staysInApp(url) {
+            NSWorkspace.shared.open(url)
+            return nil
+        }
+        // Everything else (sign-in popups above all) gets a real, solid window
+        // that the page can talk to and close when it is done.
+        let popup = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 700),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        popup.title = appName
+        popup.isReleasedWhenClosed = false
+        let child = WKWebView(frame: popup.contentLayoutRect, configuration: configuration)
+        child.navigationDelegate = self
+        child.uiDelegate = self
+        child.autoresizingMask = [.width, .height]
+        popup.contentView = child
+        popup.center()
+        popup.makeKeyAndOrderFront(nil)
+        popups.append(popup)
+        return child
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        dlog("didFail", error.localizedDescription)
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        dlog("didFailProvisional", (error as NSError).code, error.localizedDescription)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        dlog("web process terminated")
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        guard let popup = webView.window, popup !== window else { return }
+        popup.close()
+        popups.removeAll { $0 === popup }
+    }
+
+    /// Glass only suits ChatGPT's own pages. Anything else (sign-in pages
+    /// especially) gets a normal solid page so its text stays readable.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        dlog("commit", short(webView.url))
+        guard webView === self.webView else { return }
+        let host = webView.url?.host?.lowercased() ?? ""
+        let glassy = host == "chatgpt.com" || host.hasSuffix(".chatgpt.com")
+        webView.setValue(!glassy, forKey: "drawsBackground")
+        if !glassy {
+            sidebarWidth = 0
+            applySidebar()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
+        if !ranListenTests, debugLog {
+            ranListenTests = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.runListenTests() }
+        }
+        guard let path = ProcessInfo.processInfo.environment["GLASS_DEBUG_SNAPSHOT"] else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            webView.evaluateJavaScript("window.__glass ? window.__glass.stats() : 'no glass script'") { result, error in
+                print("GLASS_STATS", result ?? error ?? "nil", "URL", webView.url?.host ?? "-")
+                fflush(stdout)
+            }
+            webView.takeSnapshot(with: nil) { image, _ in
+                guard let tiff = image?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                      let png = rep.representation(using: .png, properties: [:]) else { return }
+                try? png.write(to: URL(fileURLWithPath: path))
+                print("GLASS_SNAPSHOT", path)
+                fflush(stdout)
+            }
+        }
+    }
+
+    // MARK: Downloads
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let name = suggestedFilename.isEmpty ? "download" : suggestedFilename
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var target = folder.appendingPathComponent(name)
+        var n = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+            n += 1
+        }
+        downloadTargets[ObjectIdentifier(download)] = target
+        completionHandler(target)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        if let url = downloadTargets.removeValue(forKey: ObjectIdentifier(download)) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloadTargets.removeValue(forKey: ObjectIdentifier(download))
+        NSLog("Glass Chat: download failed: %@", error.localizedDescription)
+    }
+
+    // MARK: Page dialogs, file picker, microphone
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let host = origin.host.lowercased()
+        decisionHandler(host == "chatgpt.com" || host.hasSuffix(".chatgpt.com") ? .grant : .prompt)
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

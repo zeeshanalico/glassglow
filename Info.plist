@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Glass Chat</string>
+    <key>CFBundleDisplayName</key>
+    <string>Glass Chat</string>
+    <key>CFBundleIdentifier</key>
+    <string>local.glasschat.app</string>
+    <key>CFBundleExecutable</key>
+    <string>GlassChat</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Glass Chat uses the microphone for voice and dictation in ChatGPT, and to stop a recording when you start speaking.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Glass Chat records the sound your Mac is playing when you use Listen, so it can add a transcript to your chat.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Glass Chat uses the camera when you start video in ChatGPT.</string>
+</dict>
+</plist>

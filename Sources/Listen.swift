@@ -1,0 +1,455 @@
+// Listening: records the sound the Mac is playing, stops on silence, on the
+// user's voice, or by hand, then turns the recording into a transcript for
+// the chat input.
+
+import AVFoundation
+import CoreAudio
+import Speech
+
+struct ListenError: Error, CustomStringConvertible {
+    let step: String
+    let code: OSStatus
+    var description: String { "\(step) failed (\(code))" }
+}
+
+func rmsLevel(_ buffer: AVAudioPCMBuffer) -> Float {
+    guard buffer.format.commonFormat == .pcmFormatFloat32 else { return 0 }
+    var sum: Float = 0
+    var count = 0
+    let list = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+    for part in list {
+        guard let data = part.mData else { continue }
+        let n = Int(part.mDataByteSize) / MemoryLayout<Float>.size
+        let samples = data.bindMemory(to: Float.self, capacity: n)
+        for i in 0..<n { sum += samples[i] * samples[i] }
+        count += n
+    }
+    return count > 0 ? (sum / Float(count)).squareRoot() : 0
+}
+
+// MARK: - System audio
+
+/// Captures everything the Mac plays, through a Core Audio tap.
+final class SystemAudioTap {
+    private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var deviceID = AudioObjectID(kAudioObjectUnknown)
+    private var procID: AudioDeviceIOProcID?
+    private(set) var format: AVAudioFormat?
+    var isRunning: Bool { procID != nil }
+
+    func start(on queue: DispatchQueue, handler: @escaping (AVAudioPCMBuffer) -> Void) throws {
+        guard !isRunning else { return }
+        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        description.uuid = UUID()
+        description.isPrivate = true
+        description.muteBehavior = .unmuted
+
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        var status = AudioHardwareCreateProcessTap(description, &tap)
+        guard status == noErr else { throw ListenError(step: "Creating the audio tap", code: status) }
+        tapID = tap
+
+        var asbd = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioTapPropertyFormat, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        status = AudioObjectGetPropertyData(tapID, &address, 0, nil, &size, &asbd)
+        guard status == noErr, let format = AVAudioFormat(streamDescription: &asbd) else {
+            stop()
+            throw ListenError(step: "Reading the tap format", code: status)
+        }
+        self.format = format
+
+        let outputUID: String
+        do { outputUID = try Self.defaultOutputUID() } catch { stop(); throw error }
+        let aggregate: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "Glass Chat Listener",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
+            kAudioAggregateDeviceTapListKey: [[
+                kAudioSubTapDriftCompensationKey: true,
+                kAudioSubTapUIDKey: description.uuid.uuidString,
+            ]],
+        ]
+        status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &deviceID)
+        guard status == noErr else { stop(); throw ListenError(step: "Creating the capture device", code: status) }
+
+        status = AudioDeviceCreateIOProcIDWithBlock(&procID, deviceID, queue) { _, input, _, _, _ in
+            guard let source = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input, deallocator: nil),
+                  source.frameLength > 0,
+                  let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: source.frameLength) else { return }
+            copy.frameLength = source.frameLength
+            let from = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
+            let to = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+            for i in 0..<min(from.count, to.count) {
+                guard let src = from[i].mData, let dst = to[i].mData else { continue }
+                memcpy(dst, src, Int(min(from[i].mDataByteSize, to[i].mDataByteSize)))
+            }
+            handler(copy)
+        }
+        guard status == noErr else { stop(); throw ListenError(step: "Attaching to the capture device", code: status) }
+        status = AudioDeviceStart(deviceID, procID)
+        guard status == noErr else { stop(); throw ListenError(step: "Starting capture", code: status) }
+    }
+
+    func stop() {
+        if deviceID != kAudioObjectUnknown {
+            if let procID = procID {
+                AudioDeviceStop(deviceID, procID)
+                AudioDeviceDestroyIOProcID(deviceID, procID)
+            }
+            AudioHardwareDestroyAggregateDevice(deviceID)
+        }
+        if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
+        procID = nil
+        deviceID = AudioObjectID(kAudioObjectUnknown)
+        tapID = AudioObjectID(kAudioObjectUnknown)
+    }
+
+    private static func defaultOutputUID() throws -> String {
+        var device = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultSystemOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
+        guard status == noErr else { throw ListenError(step: "Finding the output device", code: status) }
+
+        var uid: Unmanaged<CFString>?
+        size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        address.mSelector = kAudioDevicePropertyDeviceUID
+        status = AudioObjectGetPropertyData(device, &address, 0, nil, &size, &uid)
+        guard status == noErr, let value = uid?.takeRetainedValue() else {
+            throw ListenError(step: "Reading the output device", code: status)
+        }
+        return value as String
+    }
+}
+
+// MARK: - Microphone
+
+/// Watches the microphone level and reports when the user starts talking.
+/// It keeps a running idea of the room's normal level (including whatever the
+/// speakers leak into the mic) and fires only on something clearly louder.
+final class MicMonitor {
+    private let engine = AVAudioEngine()
+    private var wanted = false
+    private var running = false
+    private var baseline: Float = 0
+    private var loudBuffers = 0
+    private var startedAt = Date()
+    var onVoice: (() -> Void)?
+
+    func start() {
+        wanted = true
+        AVCaptureDevice.requestAccess(for: .audio) { granted in
+            DispatchQueue.main.async {
+                guard granted, self.wanted, !self.running else { return }
+                let input = self.engine.inputNode
+                let format = input.outputFormat(forBus: 0)
+                guard format.sampleRate > 0, format.channelCount > 0 else { return }
+                self.baseline = 0
+                self.loudBuffers = 0
+                self.startedAt = Date()
+                input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+                    let level = rmsLevel(buffer)
+                    DispatchQueue.main.async { self.handle(level) }
+                }
+                do { try self.engine.start(); self.running = true } catch { input.removeTap(onBus: 0) }
+            }
+        }
+    }
+
+    func stop() {
+        wanted = false
+        guard running else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        running = false
+    }
+
+    private func handle(_ level: Float) {
+        guard running else { return }
+        let calibrating = Date().timeIntervalSince(startedAt) < 1.2
+        let threshold = max(0.03, baseline * 4)
+        if !calibrating && level > threshold {
+            loudBuffers += 1
+            if loudBuffers >= 6 { loudBuffers = 0; onVoice?() }
+        } else {
+            loudBuffers = 0
+            baseline = baseline == 0 ? level : baseline * 0.95 + level * 0.05
+        }
+    }
+}
+
+// MARK: - Turning a recording into text
+
+enum Recognizer {
+    /// Speech to text with macOS's on-device transcriber. Nothing leaves the
+    /// Mac, and it does not depend on Siri or Dictation being switched on.
+    static func transcribe(_ url: URL, done: @escaping (String?, String?) -> Void) {
+        Task {
+            var text: String?
+            var problem: String?
+            do {
+                var locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current)
+                if locale == nil {
+                    locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US"))
+                }
+                guard let locale = locale else { throw ListenError(step: "Finding a speech language", code: -1) }
+                let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
+                // The first use downloads the language model from Apple.
+                if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                    try await request.downloadAndInstall()
+                }
+                let analyzer = SpeechAnalyzer(modules: [transcriber])
+                let file = try AVAudioFile(forReading: url)
+                async let collected = transcriber.results.reduce(into: "") { $0 += String($1.text.characters) }
+                if let last = try await analyzer.analyzeSequence(from: file) {
+                    try await analyzer.finalizeAndFinish(through: last)
+                } else {
+                    await analyzer.cancelAndFinishNow()
+                }
+                let result = try await collected.trimmingCharacters(in: .whitespacesAndNewlines)
+                if result.isEmpty { problem = "No speech was recognised" } else { text = result }
+            } catch {
+                problem = "Transcription failed: \(error.localizedDescription)"
+            }
+            let outcome = (text, problem)
+            await MainActor.run { done(outcome.0, outcome.1) }
+        }
+    }
+}
+
+// MARK: - The listener
+
+final class Listener {
+    enum State { case idle, armed, recording, processing }
+
+    private(set) var state: State = .idle
+    /// Start recording by itself whenever the Mac plays sound.
+    var autoListen = false
+    var stopOnVoice = true
+    /// (text, isRecording) for the title-bar status line.
+    var onStatus: ((String, Bool) -> Void)?
+    var onResult: ((String) -> Void)?
+
+    private let tap = SystemAudioTap()
+    private let mic = MicMonitor()
+    private let queue = DispatchQueue(label: "glass.listener")
+
+    // Used only on `queue`.
+    private var file: AVAudioFile?
+    private var preroll: [AVAudioPCMBuffer] = []
+    private var prerollFrames: AVAudioFrameCount = 0
+
+    // Used only on the main thread.
+    private var fileURL: URL?
+    private var heardSound = false
+    private var needQuietFirst = false
+    private var loudSince: Date?
+    private var quietSince: Date?
+    private var recordStart = Date()
+    private var lastTick = Date.distantPast
+
+    private let loudLevel: Float = 0.004
+    private let silenceSeconds: TimeInterval = 3
+    private let maxSeconds: TimeInterval = 600
+
+    init() {
+        mic.onVoice = { [weak self] in
+            guard let self = self, self.state == .recording else { return }
+            self.finish(reason: "you spoke")
+        }
+    }
+
+    // MARK: Controls
+
+    func setAutoListen(_ on: Bool) {
+        autoListen = on
+        if on, state == .idle {
+            guard startTap() else { return }
+            state = .armed
+            needQuietFirst = false
+            onStatus?("Waiting for sound…", false)
+        } else if !on, state == .armed {
+            tap.stop()
+            state = .idle
+            onStatus?("", false)
+        }
+    }
+
+    /// The manual button: start now, or stop and send.
+    func toggle() {
+        switch state {
+        case .idle, .armed:
+            guard startTap() else { return }
+            beginRecording(heard: false)
+        case .recording:
+            finish(reason: "stopped")
+        case .processing:
+            break
+        }
+    }
+
+    func cancel() {
+        guard state == .recording else { return }
+        mic.stop()
+        let url = fileURL
+        queue.async {
+            self.file = nil
+            if let url = url { try? FileManager.default.removeItem(at: url) }
+        }
+        rest(message: "Recording discarded", quietFirst: true)
+    }
+
+    // MARK: Recording
+
+    private func startTap() -> Bool {
+        if tap.isRunning { return true }
+        do {
+            try tap.start(on: queue) { [weak self] buffer in self?.receive(buffer) }
+            return true
+        } catch {
+            onStatus?("Can't record the Mac's sound: \(error)", false)
+            clearStatus(after: 6)
+            return false
+        }
+    }
+
+    /// Runs on `queue` for every chunk of system audio.
+    private func receive(_ buffer: AVAudioPCMBuffer) {
+        let level = rmsLevel(buffer)
+        if let file = file {
+            try? file.write(from: buffer)
+        } else {
+            preroll.append(buffer)
+            prerollFrames += buffer.frameLength
+            let limit = AVAudioFrameCount(buffer.format.sampleRate)
+            while prerollFrames > limit, let first = preroll.first {
+                prerollFrames -= first.frameLength
+                preroll.removeFirst()
+            }
+        }
+        DispatchQueue.main.async { self.handle(level) }
+    }
+
+    private func handle(_ level: Float) {
+        let now = Date()
+        let loud = level > loudLevel
+        switch state {
+        case .armed:
+            if needQuietFirst {
+                if loud { quietSince = nil } else {
+                    quietSince = quietSince ?? now
+                    if now.timeIntervalSince(quietSince!) >= 1 { needQuietFirst = false; quietSince = nil }
+                }
+                return
+            }
+            if loud {
+                loudSince = loudSince ?? now
+                if now.timeIntervalSince(loudSince!) >= 0.25 { beginRecording(heard: true) }
+            } else {
+                loudSince = nil
+            }
+        case .recording:
+            if loud {
+                heardSound = true
+                quietSince = nil
+            } else if heardSound {
+                quietSince = quietSince ?? now
+                if now.timeIntervalSince(quietSince!) >= silenceSeconds { return finish(reason: "sound stopped") }
+            }
+            let elapsed = now.timeIntervalSince(recordStart)
+            if elapsed >= maxSeconds { return finish(reason: "time limit") }
+            if now.timeIntervalSince(lastTick) >= 0.5 {
+                lastTick = now
+                onStatus?(String(format: "Recording %d:%02d", Int(elapsed) / 60, Int(elapsed) % 60), true)
+            }
+        default:
+            break
+        }
+    }
+
+    private func beginRecording(heard: Bool) {
+        guard let format = tap.format else { return }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("glasschat-\(UUID().uuidString).caf")
+        fileURL = url
+        heardSound = heard
+        loudSince = nil
+        quietSince = nil
+        recordStart = Date()
+        state = .recording
+        queue.async {
+            self.file = try? AVAudioFile(
+                forWriting: url, settings: format.settings,
+                commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+            if heard { for buffer in self.preroll { try? self.file?.write(from: buffer) } }
+            self.preroll = []
+            self.prerollFrames = 0
+        }
+        if stopOnVoice { mic.start() }
+        onStatus?("Recording 0:00", true)
+    }
+
+    private func finish(reason: String) {
+        guard state == .recording, let url = fileURL else { return }
+        state = .processing
+        mic.stop()
+        let length = Date().timeIntervalSince(recordStart)
+        let heard = heardSound
+        dlog("listen finish:", reason, "seconds:", length)
+        queue.async {
+            self.file = nil // closes the file
+            DispatchQueue.main.async { self.process(url, length: length, heard: heard) }
+        }
+    }
+
+    private func process(_ url: URL, length: TimeInterval, heard: Bool) {
+        let cleanUp = { try? FileManager.default.removeItem(at: url) }
+        guard heard, length >= 1.5 else {
+            _ = cleanUp()
+            return rest(message: heard ? "Too short to use" : "No sound was playing", quietFirst: true)
+        }
+        onStatus?("Transcribing…", false)
+        let done: (String?, String?) -> Void = { text, problem in
+            _ = cleanUp()
+            if let text = text { self.onResult?(text) }
+            self.rest(message: text == nil ? (problem ?? "Nothing recognised") : "Added to the chat", quietFirst: true)
+        }
+        Recognizer.transcribe(url, done: done)
+    }
+
+    /// Back to waiting (auto) or fully off (manual), leaving a short message.
+    private func rest(message: String, quietFirst: Bool) {
+        fileURL = nil
+        if autoListen, tap.isRunning {
+            state = .armed
+            needQuietFirst = quietFirst
+            quietSince = nil
+            loudSince = nil
+        } else {
+            tap.stop()
+            state = .idle
+        }
+        onStatus?(message, false)
+        clearStatus(after: 4)
+    }
+
+    private func clearStatus(after seconds: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            switch self.state {
+            case .idle: self.onStatus?("", false)
+            case .armed: self.onStatus?("Waiting for sound…", false)
+            default: break
+            }
+        }
+    }
+}
