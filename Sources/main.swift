@@ -36,6 +36,18 @@ func staysInApp(_ url: URL?) -> Bool {
     return inAppHostSuffixes.contains { host == $0 || host.hasSuffix("." + $0) }
 }
 
+/// The status text. It shows and hides its pill by itself, and keeps to
+/// colours that read on the pill's dark background.
+final class StatusField: NSTextField {
+    override var stringValue: String {
+        didSet { superview?.isHidden = stringValue.isEmpty }
+    }
+    override var textColor: NSColor? {
+        get { super.textColor }
+        set { super.textColor = newValue == .systemRed ? NSColor(red: 1, green: 0.5, blue: 0.47, alpha: 1) : .white }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler
 {
@@ -242,23 +254,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         window.addTitlebarAccessoryViewController(accessory)
         refreshButtons()
 
-        statusLabel = NSTextField(labelWithString: "")
+        // Status messages ("Recording 0:05", "Transcribing…") show in a small
+        // dark pill just under the title bar, so they are readable over any
+        // background and fit at any window width.
+        let pill = NSView()
+        pill.wantsLayer = true
+        pill.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        pill.layer?.cornerRadius = 9
+        pill.layer?.zPosition = 10
+        pill.isHidden = true
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel = StatusField(labelWithString: "")
         statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        // Kept in front of the page, which runs up under the title bar in zen mode.
-        root.addSubview(statusLabel, positioned: .above, relativeTo: nil)
-        statusLabel.wantsLayer = true
-        statusLabel.layer?.zPosition = 10
-        NSLayoutConstraint.activate([
-            statusLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            statusLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 7),
-            // Long messages are cut short instead of running under the buttons.
-            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 76),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -152),
-        ])
+        statusLabel.textColor = .white
         statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        pill.addSubview(statusLabel)
+        root.addSubview(pill, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            statusLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 9),
+            statusLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -9),
+            statusLabel.topAnchor.constraint(equalTo: pill.topAnchor, constant: 3),
+            statusLabel.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -3),
+            pill.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            pill.topAnchor.constraint(equalTo: guide.topAnchor, constant: 6),
+            pill.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -20),
+        ])
 
         loadingObservation = webView.observe(\.isLoading, options: [.initial, .new]) { view, _ in
             if view.isLoading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
@@ -566,7 +588,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 : self.listener.state == .processing ? "Cancel Transcription" : "Start Recording"
             self.refreshButtons()
         }
-        listener.onResult = { [weak self] text in self?.addToChat(text) }
+        listener.onResult = { [weak self] text, typedLive in
+            guard let self = self else { return }
+            if typedLive { self.showLive(text, session: self.liveSessionShown, final: true) } else { self.addToChat(text) }
+        }
+        listener.onLive = { [weak self] text, session in self?.showLive(text, session: session, final: false) }
         listener.isOwnSoundPlaying = { [weak self] in
             // WebKit's own flag for "this page is making sound".
             guard let web = self?.webView, web.responds(to: Selector(("_isPlayingAudio"))) else { return false }
@@ -601,6 +627,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func toggleAutoSend() {
         autoSend.toggle()
         refreshListenMenu()
+    }
+
+    // Live transcription: the words heard so far are kept up to date in the
+    // input box. Only one update runs at a time; newer text replaces a waiting one.
+    var liveSessionShown = 0
+    var liveBusy = false
+    var liveWaiting: (String, Int, Bool)?
+
+    func showLive(_ text: String, session: Int, final: Bool) {
+        liveSessionShown = session
+        if liveBusy {
+            // Never let a later partial update displace the final one.
+            if liveWaiting?.2 != true || final { liveWaiting = (text, session, final) }
+            return
+        }
+        liveBusy = true
+        let script = """
+            if (!/(^|\\.)chatgpt\\.com$/.test(location.hostname)) return 'no-input';
+            const el = document.querySelector('#prompt-textarea')
+              || document.querySelector('form [contenteditable="true"]')
+              || document.querySelector('form textarea');
+            if (!el) return 'no-input';
+            const read = () => (el.isContentEditable ? el.innerText : el.value).replace(/\\u00a0/g, ' ').replace(/\\n+$/, '');
+            let cur = read();
+            let st = window.__glassLive;
+            // What was in the box before this recording stays in front of the new text.
+            if (!st || st.session !== session) st = window.__glassLive = { session, base: cur };
+            if (!cur.startsWith(st.base)) return 'edited';
+            const want = st.base + (st.base && text ? ' ' : '') + text;
+            if (cur !== want) {
+              el.focus();
+              if (el.isContentEditable) {
+                const sel = getSelection(); sel.selectAllChildren(el); sel.collapseToEnd();
+              } else {
+                el.setSelectionRange(el.value.length, el.value.length);
+              }
+              let same = 0;
+              while (same < cur.length && same < want.length && cur[same] === want[same]) same++;
+              // Take back only the part that changed, then type the rest.
+              const extra = Math.min(cur.length - same, 600);
+              for (let i = 0; i < extra; i++) document.execCommand('delete');
+              cur = read();
+              same = 0;
+              while (same < cur.length && same < want.length && cur[same] === want[same]) same++;
+              if (want.length > same) document.execCommand('insertText', false, want.slice(same));
+            }
+            if (!final) return 'typed';
+            window.__glassLive = null;
+            if (!send || !text) return 'inserted';
+            await new Promise((r) => setTimeout(r, 500));
+            const button = document.querySelector(
+              '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"]');
+            if (button && !button.disabled) { button.click(); return 'sent'; }
+            return 'inserted';
+            """
+        webView.callAsyncJavaScript(
+            script, arguments: ["text": text, "session": session, "final": final, "send": autoSend],
+            in: nil, in: .page) { result in
+            var outcome = "failed"
+            if case .success(let value) = result, let value = value as? String { outcome = value }
+            if final || outcome != "typed" { dlog("live:", outcome, final ? "final" : "") }
+            if final, !text.isEmpty, outcome == "no-input" || outcome == "failed" {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                self.statusLabel.stringValue = "Copied to the clipboard; paste it with Cmd+V"
+            }
+            // A short pause keeps the typing smooth instead of frantic.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                self.liveBusy = false
+                if let next = self.liveWaiting {
+                    self.liveWaiting = nil
+                    self.showLive(next.0, session: next.1, final: next.2)
+                }
+            }
+        }
     }
 
     /// Types text into ChatGPT's input box, and optionally presses send.

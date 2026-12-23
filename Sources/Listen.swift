@@ -148,25 +148,39 @@ final class MicMonitor {
     /// Called when the microphone can't be used, so the caller can say so.
     var onUnavailable: (() -> Void)?
 
+    // Opening the microphone can take seconds (Bluetooth especially), so the
+    // engine is started and stopped off the main thread. `wanted` belongs to
+    // the main thread, `running` to `work`.
+    private let work = DispatchQueue(label: "glass.mic")
+
     func start() {
         wanted = true
         AVCaptureDevice.requestAccess(for: .audio) { granted in
             DispatchQueue.main.async {
                 if !granted, self.wanted { self.onUnavailable?() }
-                guard granted, self.wanted, !self.running else { return }
-                let input = self.engine.inputNode
-                let format = input.outputFormat(forBus: 0)
-                guard format.sampleRate > 0, format.channelCount > 0 else { return }
+                guard granted, self.wanted else { return }
                 self.baseline = 0
                 self.loudBuffers = 0
                 self.startedAt = Date()
-                input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
-                    let level = rmsLevel(buffer)
-                    DispatchQueue.main.async { self.handle(level) }
-                }
-                do { try self.engine.start(); self.running = true } catch {
-                    input.removeTap(onBus: 0)
-                    self.onUnavailable?()
+                self.work.async {
+                    guard !self.running else { return }
+                    let input = self.engine.inputNode
+                    let format = input.outputFormat(forBus: 0)
+                    guard format.sampleRate > 0, format.channelCount > 0 else {
+                        return DispatchQueue.main.async { self.onUnavailable?() }
+                    }
+                    input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+                        let level = rmsLevel(buffer)
+                        DispatchQueue.main.async { self.handle(level) }
+                    }
+                    do {
+                        try self.engine.start()
+                        self.running = true
+                        DispatchQueue.main.async { self.startedAt = Date() }
+                    } catch {
+                        input.removeTap(onBus: 0)
+                        DispatchQueue.main.async { self.onUnavailable?() }
+                    }
                 }
             }
         }
@@ -174,14 +188,16 @@ final class MicMonitor {
 
     func stop() {
         wanted = false
-        guard running else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        running = false
+        work.async {
+            guard self.running else { return }
+            self.engine.inputNode.removeTap(onBus: 0)
+            self.engine.stop()
+            self.running = false
+        }
     }
 
     private func handle(_ level: Float) {
-        guard running else { return }
+        guard wanted else { return }
         let calibrating = Date().timeIntervalSince(startedAt) < 1.2
         let threshold = max(0.03, baseline * 4)
         if !calibrating && level > threshold {
@@ -235,6 +251,127 @@ enum Recognizer {
     }
 }
 
+// MARK: - Live transcription
+
+/// Turns audio into text while it is still arriving, so words can appear as
+/// they are heard. `feed` and the stream state belong to `queue`; the text
+/// belongs to the main thread.
+final class LiveTranscriber {
+    private let queue: DispatchQueue
+    private var continuation: AsyncStream<AnalyzerInput>.Continuation?
+    private var converter: AVAudioConverter?
+    private var target: AVAudioFormat?
+    private var pending: [AVAudioPCMBuffer] = []
+    private var ready = false
+    private var failed = false
+    private var analyzer: SpeechAnalyzer?
+    private var setupTask: Task<Void, Never>?
+    private var resultsTask: Task<Void, Never>?
+    private var finalText = ""
+    private var volatileText = ""
+    /// Everything heard so far, settled words followed by the current guess.
+    var onText: ((String) -> Void)?
+
+    init(queue: DispatchQueue) { self.queue = queue }
+
+    func start(format: AVAudioFormat) {
+        setupTask = Task {
+            do {
+                var locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current)
+                if locale == nil {
+                    locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US"))
+                }
+                guard let locale = locale else { throw ListenError(step: "Finding a speech language", code: -1) }
+                let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+                if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                    try await request.downloadAndInstall()
+                }
+                guard let wanted = await SpeechAnalyzer.bestAvailableAudioFormat(
+                    compatibleWith: [transcriber], considering: format) else {
+                    throw ListenError(step: "Choosing an audio format", code: -2)
+                }
+                let analyzer = SpeechAnalyzer(modules: [transcriber])
+                let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+                try await analyzer.start(inputSequence: stream)
+                self.analyzer = analyzer
+                self.resultsTask = Task {
+                    do {
+                        for try await result in transcriber.results {
+                            let piece = String(result.text.characters)
+                            let settled = result.isFinal
+                            await MainActor.run {
+                                if settled { self.finalText += piece; self.volatileText = "" } else { self.volatileText = piece }
+                                self.onText?(self.finalText + self.volatileText)
+                            }
+                        }
+                    } catch { dlog("live results ended:", error) }
+                }
+                self.queue.async {
+                    self.target = wanted
+                    self.converter = AVAudioConverter(from: format, to: wanted)
+                    self.continuation = continuation
+                    self.ready = true
+                    dlog("live ready, queued buffers:", self.pending.count)
+                    for buffer in self.pending { self.send(buffer) }
+                    self.pending = []
+                }
+            } catch {
+                dlog("live transcription unavailable:", error)
+                self.queue.async { self.failed = true; self.pending = [] }
+            }
+        }
+    }
+
+    /// Call on `queue` with each chunk of audio.
+    func feed(_ buffer: AVAudioPCMBuffer) {
+        if failed { return }
+        if ready { send(buffer) } else { pending.append(buffer) }
+    }
+
+    private func send(_ buffer: AVAudioPCMBuffer) {
+        guard let converter = converter, let target = target, let continuation = continuation else { return }
+        let ratio = target.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+        var given = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if given { status.pointee = .noDataNow; return nil }
+            given = true
+            status.pointee = .haveData
+            return buffer
+        }
+        if error == nil, out.frameLength > 0 { continuation.yield(AnalyzerInput(buffer: out)) }
+    }
+
+    /// Ends the audio and hands back the settled text (nil if live transcription never worked).
+    func finish(done: @escaping (String?) -> Void) {
+        Task {
+            await setupTask?.value
+            let broken: Bool = await withCheckedContinuation { c in
+                queue.async { self.continuation?.finish(); c.resume(returning: self.failed) }
+            }
+            dlog("live finishing, broken:", broken)
+            if broken { return await MainActor.run { done(nil) } }
+            try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+            await resultsTask?.value
+            await MainActor.run {
+                let text = (self.finalText + self.volatileText).trimmingCharacters(in: .whitespacesAndNewlines)
+                dlog("live final text:", text)
+                done(text.isEmpty ? nil : text)
+            }
+        }
+    }
+
+    func cancel() {
+        onText = nil
+        queue.async { self.continuation?.finish(); self.failed = true }
+        resultsTask?.cancel()
+        let analyzer = self.analyzer
+        Task { await analyzer?.cancelAndFinishNow() }
+    }
+}
+
 // MARK: - The listener
 
 final class Listener {
@@ -246,7 +383,13 @@ final class Listener {
     var stopOnVoice = true
     /// (text, isRecording) for the title-bar status line.
     var onStatus: ((String, Bool) -> Void)?
-    var onResult: ((String) -> Void)?
+    /// The finished text, and whether it was already typed live as it was heard.
+    var onResult: ((String, Bool) -> Void)?
+    /// Text heard so far in the recording numbered by the second value.
+    var onLive: ((String, Int) -> Void)?
+    private var live: LiveTranscriber?
+    private var feeding: LiveTranscriber? // the same object, as seen from `queue`
+    private var liveSession = 0
 
     private let tap = SystemAudioTap()
     private let mic = MicMonitor()
@@ -275,6 +418,7 @@ final class Listener {
     /// which must not start an automatic recording of itself.
     var isOwnSoundPlaying: (() -> Bool)?
     private var micNote = ""
+    private var starting = false
     private var transcription: Task<Void, Never>?
     private var processingID = 0
     private var processingFile: URL?
@@ -334,8 +478,29 @@ final class Listener {
     func toggle() {
         switch state {
         case .idle, .armed:
-            guard startTap() else { return }
-            beginRecording(heard: false)
+            if tap.isRunning { return beginRecording(heard: false) }
+            // Setting up the tap takes a few seconds, and must not freeze the
+            // window or claim to be recording before it is.
+            guard !starting else { return }
+            starting = true
+            onStatus?("Starting…", false)
+            let pressed = Date()
+            DispatchQueue.global(qos: .userInitiated).async {
+                var problem: Error?
+                do {
+                    try self.tap.start(on: self.queue) { [weak self] buffer in self?.receive(buffer) }
+                } catch { problem = error }
+                DispatchQueue.main.async {
+                    self.starting = false
+                    dlog("tap ready after", Date().timeIntervalSince(pressed), "s")
+                    if let problem = problem {
+                        self.onStatus?("Can't record the Mac's sound: \(problem)", false)
+                        return self.clearStatus(after: 6)
+                    }
+                    guard self.state == .idle || self.state == .armed else { return }
+                    self.beginRecording(heard: false)
+                }
+            }
         case .recording:
             finish(reason: "stopped")
         case .processing:
@@ -348,19 +513,29 @@ final class Listener {
             transcription?.cancel()
             transcription = nil
             processingID += 1 // a result that still arrives is ignored
+            dropLive()
             if let url = processingFile { try? FileManager.default.removeItem(at: url) }
             processingFile = nil
             return rest(message: "Transcription cancelled", quietFirst: true)
         }
         guard state == .recording else { return }
         defer { updateWatchdog() }
+        dropLive()
         mic.stop()
         let url = fileURL
         queue.async {
+            self.feeding = nil
             self.file = nil
             if let url = url { try? FileManager.default.removeItem(at: url) }
         }
         rest(message: "Recording discarded", quietFirst: true)
+    }
+
+    /// Stops live transcription and takes back whatever it had typed.
+    private func dropLive() {
+        live?.cancel()
+        live = nil
+        onLive?("", liveSession)
     }
 
     // MARK: Recording
@@ -382,6 +557,7 @@ final class Listener {
         let level = rmsLevel(buffer)
         if let file = file {
             try? file.write(from: buffer)
+            feeding?.feed(buffer)
         } else {
             preroll.append(buffer)
             prerollFrames += buffer.frameLength
@@ -447,7 +623,18 @@ final class Listener {
         quietSince = nil
         recordStart = Date()
         state = .recording
+        liveSession += 1
+        let session = liveSession
+        let live = LiveTranscriber(queue: queue)
+        live.onText = { [weak self] text in
+            guard let self = self, session == self.liveSession, self.state != .idle, self.state != .armed else { return }
+            self.onLive?(text, session)
+        }
+        self.live = live
+        live.start(format: format)
         queue.async {
+            self.feeding = live
+            if heard { for buffer in self.preroll { live.feed(buffer) } }
             self.file = try? AVAudioFile(
                 forWriting: url, settings: format.settings,
                 commonFormat: format.commonFormat, interleaved: format.isInterleaved)
@@ -480,6 +667,7 @@ final class Listener {
         let heard = heardSound
         dlog("listen finish:", reason, "seconds:", length)
         queue.async {
+            self.feeding = nil
             self.file = nil // closes the file
             DispatchQueue.main.async { self.process(url, length: length, heard: heard) }
         }
@@ -489,6 +677,7 @@ final class Listener {
         let cleanUp = { try? FileManager.default.removeItem(at: url) }
         guard heard, length >= 1.5 else {
             _ = cleanUp()
+            dropLive()
             return rest(
                 message: heard ? "Too short to use" : "No sound heard. If something was playing, allow audio recording in System Settings",
                 quietFirst: true)
@@ -502,10 +691,28 @@ final class Listener {
             self.transcription = nil
             self.processingFile = nil
             _ = cleanUp()
-            if let text = text { self.onResult?(text) }
+            if let text = text { self.onResult?(text, false) }
             self.rest(message: text == nil ? (problem ?? "Nothing recognised") : "Transcribed", quietFirst: true)
         }
-        transcription = Recognizer.transcribe(url, done: done)
+        if let live = live {
+            // The words were transcribed as they arrived; just settle the ending.
+            // If that never worked, the saved recording is transcribed instead.
+            self.live = nil
+            live.finish { text in
+                guard id == self.processingID, self.state == .processing else { return }
+                if let text = text {
+                    self.processingFile = nil
+                    _ = cleanUp()
+                    self.onResult?(text, true)
+                    self.rest(message: "Transcribed", quietFirst: true)
+                } else {
+                    self.onLive?("", self.liveSession)
+                    self.transcription = Recognizer.transcribe(url, done: done)
+                }
+            }
+        } else {
+            transcription = Recognizer.transcribe(url, done: done)
+        }
         // A language-model download or the analysis itself can stall.
         DispatchQueue.main.asyncAfter(deadline: .now() + transcribeLimit) {
             guard id == self.processingID, self.state == .processing else { return }

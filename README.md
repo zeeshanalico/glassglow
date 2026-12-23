@@ -60,7 +60,8 @@ local use. It produces `Glass Chat.app` next to the script.
    You can change these later in System Settings › Privacy & Security.
 
 Rebuilding the app from source resets these permissions, because each local
-build is signed afresh; macOS will simply ask again.
+build is signed afresh; macOS will simply ask again. Until you answer the
+prompt, the record button stays on "Starting…".
 
 ## Using it
 
@@ -82,6 +83,14 @@ Everything is also in the menu bar:
   - *Record Automatically When Sound Plays*
   - *Stop When I Speak*
   - *Send to ChatGPT Automatically*
+
+While recording, the words are typed into the input box as they are heard and
+corrected as the transcriber settles on them. Anything already in the box stays
+in front. Status messages ("Starting…", "Recording 0:05") appear in a small
+pill under the title bar.
+
+Pressing record shows "Starting…" for a moment while macOS sets up the audio
+capture; the recording begins when the pill changes to "Recording".
 
 A recording stops on its own after 3 seconds of silence, when you start
 speaking (if that switch is on), after 10 minutes, or when you press the record
