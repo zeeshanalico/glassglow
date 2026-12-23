@@ -134,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 420, height: 400)
+        window.minSize = NSSize(width: 260, height: 180)
         window.delegate = self
 
         root = NSView()
@@ -158,6 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         webView.setValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = .clear
         webView.isInspectable = true
+        // Text starts at 70% so the window can be kept small.
+        webView.pageZoom = CGFloat(defaults.object(forKey: "pageZoom") as? Double ?? 0.7)
         webView.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(webView)
 
@@ -208,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let source = glassScript
             .replacingOccurrences(of: "__ALPHA__", with: String(Int(glassPercent)))
             .replacingOccurrences(of: "__ZEN__", with: zen ? "true" : "false")
+            .replacingOccurrences(of: "__HIDESB__", with: sidebarHidden ? "true" : "false")
         controller.addUserScript(
             WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
@@ -253,7 +256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     /// Slides the page left so the sidebar sits outside the window.
     func applySidebar() {
-        leading.constant = sidebarHidden ? -sidebarWidth : 0
+        // The page reports CSS pixels; the window works in points.
+        leading.constant = sidebarHidden ? -(sidebarWidth * webView.pageZoom).rounded() : 0
         sidebarItem?.title = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
     }
 
@@ -318,9 +322,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         view.addItem(withTitle: "Back", action: #selector(goBack), keyEquivalent: "[")
         view.addItem(withTitle: "Forward", action: #selector(goForward), keyEquivalent: "]")
         view.addItem(.separator())
-        view.addItem(withTitle: "Actual Size", action: #selector(zoomReset), keyEquivalent: "0")
-        view.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "+")
-        view.addItem(withTitle: "Zoom Out", action: #selector(zoomOut), keyEquivalent: "-")
+        view.addItem(withTitle: "Text Size 100%", action: #selector(zoomReset), keyEquivalent: "0")
+        view.addItem(withTitle: "Larger Text", action: #selector(zoomIn), keyEquivalent: "+")
+        view.addItem(withTitle: "Smaller Text", action: #selector(zoomOut), keyEquivalent: "-")
         main.addItem(submenu(view, title: "View"))
 
         let listen = NSMenu(title: "Listen")
@@ -501,6 +505,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func toggleSidebar() {
         sidebarHidden.toggle()
         applySidebar()
+        webView.evaluateJavaScript("window.__glass && window.__glass.setSidebarHidden(\(sidebarHidden))")
+        installGlassScript(into: webView.configuration.userContentController)
     }
 
     @objc func toggleZen() {
@@ -514,9 +520,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func reloadPage() { webView.reload() }
     @objc func goBack() { webView.goBack() }
     @objc func goForward() { webView.goForward() }
-    @objc func zoomReset() { webView.pageZoom = 1 }
-    @objc func zoomIn() { webView.pageZoom = min(webView.pageZoom + 0.1, 3) }
-    @objc func zoomOut() { webView.pageZoom = max(webView.pageZoom - 0.1, 0.5) }
+    func setZoom(_ value: CGFloat) {
+        let zoom = (min(max(value, 0.4), 3) * 100).rounded() / 100
+        defaults.set(Double(zoom), forKey: "pageZoom")
+        webView.pageZoom = zoom
+        applySidebar()
+    }
+    @objc func zoomReset() { setZoom(1) }
+    @objc func zoomIn() { setZoom(webView.pageZoom + 0.1) }
+    @objc func zoomOut() { setZoom(webView.pageZoom - 0.1) }
 
     @objc func toggleWindow() {
         if NSApp.isActive && window.isVisible && window.isKeyWindow {

@@ -10,7 +10,7 @@ let glassScript = #"""
   if (window.__glass) return;
   // Only ChatGPT itself is restyled; sign-in pages and other sites are left alone.
   if (!/(^|\.)chatgpt\.com$/.test(location.hostname)) return;
-  const G = (window.__glass = { alpha: __ALPHA__, zen: __ZEN__ });
+  const G = (window.__glass = { alpha: __ALPHA__, zen: __ZEN__, hideSidebar: __HIDESB__ });
 
   const ELEVATED =
     '[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],[popover],' +
@@ -177,11 +177,35 @@ let glassScript = #"""
     }
     return el;
   }
+  // ChatGPT's own open/close sidebar button, if one is showing.
+  function sidebarButton(kind) {
+    const list = document.querySelectorAll(
+      'button[aria-label="' + kind + ' sidebar"], [data-testid="' + kind.toLowerCase() + '-sidebar-button"]');
+    for (const b of list) {
+      const r = b.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && !b.closest('[inert]')) return b;
+    }
+    return null;
+  }
+  let lastSidebarClick = 0;
+  function pressSidebar(kind) {
+    const b = sidebarButton(kind);
+    if (!b || Date.now() - lastSidebarClick < 1500) return false;
+    lastSidebarClick = Date.now();
+    b.click();
+    return true;
+  }
   function reportSidebar() {
     let px = 0;
     const sb = findSidebar();
     if (sb) {
       const r = sb.getBoundingClientRect();
+      // While the sidebar should be hidden, close it with the page's own
+      // button so the layout reflows properly at any window size. What is
+      // left (a slim icon rail on wide layouts) is slid out of the window.
+      if (G.hideSidebar && r.width > 120 && r.right > 0) {
+        if (sidebarButton('Close')) { pressSidebar('Close'); return; }
+      }
       if (Math.abs(r.left) <= 1 && r.width > 0 && r.right <= 420 && r.height >= innerHeight * 0.6) {
         px = Math.round(r.right);
       }
@@ -241,6 +265,12 @@ let glassScript = #"""
 
   G.setAlpha = (v) => { G.alpha = v; writeStyle(); };
   G.setZen = (v) => { G.zen = !!v; writeStyle(); };
+  G.setSidebarHidden = (v) => {
+    G.hideSidebar = !!v;
+    lastSidebarClick = 0;
+    if (!G.hideSidebar) pressSidebar('Open');
+    reportSidebar();
+  };
   G.stats = () => JSON.stringify({
     treated: treated.size,
     body: document.body && document.body.style.backgroundColor,
