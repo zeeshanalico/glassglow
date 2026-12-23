@@ -107,7 +107,7 @@ test.describe('zen mode', () => {
     await painted(page);
     expect(await header(page)).toEqual({ opacity: '0', pointerEvents: 'none' });
     await page.waitForFunction(() => document.querySelector('[data-glass-fine]'));
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector('.fine')).opacity)).toBe('0');
+    await expect(page.locator('.fine')).toBeHidden();
   });
 
   test('turning it off brings the header back', async ({ page }) => {
@@ -285,5 +285,43 @@ test.describe('panels', () => {
     await page.evaluate(() => window.__glass.setAlpha(70));
     expect(await backgroundAlpha(page, '#browser-sidebar-popover')).toBeCloseTo(0.12, 2);
     expect(await backgroundAlpha(page, 'body')).toBeCloseTo(0.7, 2);
+  });
+});
+
+test.describe('compact zen layout', () => {
+  const top = async (page, sel) => (await page.locator(sel).boundingBox()).y;
+
+  test('the icons under a reply are hidden in zen and back outside it', async ({ page }) => {
+    await open(page, { zen: true });
+    await painted(page);
+    await expect(page.locator('.actions')).toBeHidden();
+    await expect(page.locator('.pill')).toBeVisible(); // an ordinary button in the reply stays
+    await page.evaluate(() => window.__glass.setZen(false));
+    await expect(page.locator('.actions')).toBeVisible();
+  });
+
+  test('the input box is a single row in zen, with only the dictate button', async ({ page }) => {
+    await open(page, { zen: true });
+    await painted(page);
+    await page.waitForSelector('[data-glass-row]');
+    for (const sel of ['.plus', '.model', '.voice', '.send']) await expect(page.locator(sel)).toBeHidden();
+    await expect(page.locator('.mic')).toBeVisible();
+    const mid = async (sel) => { const b = await page.locator(sel).boundingBox(); return b.y + b.height / 2; };
+    expect(Math.abs((await mid('textarea')) - (await mid('.mic')))).toBeLessThan(6);
+    expect((await page.locator('form').boundingBox()).height).toBeLessThan(80);
+    await page.evaluate(() => window.__glass.setZen(false));
+    for (const sel of ['.plus', '.model', '.voice', '.send']) await expect(page.locator(sel)).toBeVisible();
+    expect(await top(page, '.mic')).toBeGreaterThan((await top(page, 'textarea')) + 20);
+  });
+
+  test('the input box rests on the bottom edge in zen', async ({ page }) => {
+    await open(page, { zen: true });
+    await painted(page);
+    await page.waitForSelector('[data-glass-row]');
+    const form = await page.locator('form').boundingBox();
+    expect(Math.round(form.y + form.height)).toBe(page.viewportSize().height);
+    await page.evaluate(() => window.__glass.setZen(false));
+    const after = await page.locator('form').boundingBox();
+    expect(after.y + after.height).toBeLessThan(page.viewportSize().height - 10);
   });
 });

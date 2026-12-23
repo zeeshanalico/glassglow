@@ -34,8 +34,14 @@ const BASE_CSS = `
   #thread-bottom-container { position: relative; padding: 12px; }
   #thread-bottom-container::before { content: ''; position: absolute; inset: 0; background: rgb(0, 0, 0); z-index: -1; }
   form { background-color: rgb(48, 48, 48); background-image: linear-gradient(rgb(48, 48, 48), rgb(40, 40, 40));
-    border-radius: 24px; padding: 12px; display: flex; gap: 8px; }
-  textarea { flex: 1; background: transparent; color: inherit; border: 0; }
+    border-radius: 24px; padding: 12px; }
+  /* Like the real page: text on row 1 across all columns, buttons on row 2. */
+  .grid { display: grid; grid-template-columns: 36px 0px 1fr; grid-template-rows: 60px 36px; }
+  #thread-bottom-container::after { content: ''; display: block; height: 24px; }
+  .lead { grid-row: 2; grid-column: 1; } .text { grid-row: 1; grid-column: 1 / -1; padding: 15px; }
+  .trail { grid-row: 2; grid-column: 3; justify-self: end; display: flex; gap: 6px; }
+  textarea { background: transparent; color: inherit; border: 0; height: 24px; width: 100%; }
+  .actions { display: flex; gap: 4px; height: 32px; }
   .send { background: rgb(0, 100, 255); width: 32px; height: 32px; border-radius: 50%; border: 0; }
   .fine { font-size: 11px; text-align: center; padding: 4px; }
   .sidebar { background: rgb(23, 23, 23); height: 100%; }
@@ -49,10 +55,11 @@ const THREAD = `
       <p>Hello! How can I help?</p>
       <pre>print("code block")</pre>
       <button class="pill">Copy</button>
+      <div class="actions"><button aria-label="Copy">c</button><button aria-label="Good response">g</button><button aria-label="Read aloud">r</button></div>
     </article>
   </main>
   <div id="thread-bottom-container">
-    <form><textarea placeholder="Ask ChatGPT"></textarea><button type="button" class="send" aria-label="Send"></button></form>
+    <form><div class="grid"><div class="lead"><button type="button" class="plus" aria-label="Add files and more">+</button></div><div class="text"><textarea placeholder="Ask ChatGPT"></textarea></div><div class="trail"><button type="button" class="model" aria-label="Select ChatGPT model">Instant</button><button type="button" class="mic" aria-label="Dictate">m</button><button type="button" class="voice" aria-label="Start Voice">v</button><button type="button" class="send" aria-label="Send"></button></div></div></form>
   </div>
   <div class="fine"><span>ChatGPT can make mistakes. Check important info.</span></div>
 `;

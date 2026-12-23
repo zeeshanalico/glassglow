@@ -100,6 +100,11 @@ The Background Opacity and Blur sliders shape the main chat area only. The
 sidebar, the input box, menus and dialogs keep a fixed light blur of their own,
 so they stay readable even with the main area fully clear.
 
+In zen mode the conversation gets as much room as possible: the row of icons
+under each reply is hidden, and the input box becomes a single line resting on
+the bottom edge of the window with only the dictate button. Press Return to
+send. Leave zen mode to get the add, model and voice buttons back.
+
 No single text colour is readable over every background. **White with Dark
 Outline** comes closest, because the dark edge separates the letters from
 whatever is behind the window; raising Blur or Background Opacity helps too.

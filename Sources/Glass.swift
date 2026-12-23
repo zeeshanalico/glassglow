@@ -74,7 +74,11 @@ let glassScript = #"""
         // Zen: the page's own header is gone, and when the page runs up under
         // the window's title bar, text fades out before it reaches the buttons.
         ? HEADER + '{opacity:0 !important;pointer-events:none !important}' +
-          '[data-glass-fine]{opacity:0 !important;pointer-events:none !important}' +
+          '[data-glass-fine],[data-glass-actions],[data-glass-zenhide],[data-glass-noafter]::after{display:none !important}' +
+          // One line of text until more is typed.
+          '[data-glass-cell="text"]{padding-top:5px !important;padding-bottom:5px !important}' +
+          '[data-glass-cell="text"] *{min-height:0 !important;margin-top:0 !important;margin-bottom:0 !important;' +
+          'padding-top:0 !important;padding-bottom:0 !important}' +
           (G.topInset > 0
             ? 'main{-webkit-mask-image:linear-gradient(to bottom,transparent ' + Math.round(G.topInset * 0.7) +
               'px,#000 ' + Math.round(G.topInset * 1.7) + 'px);mask-image:linear-gradient(to bottom,transparent ' +
@@ -372,6 +376,90 @@ let glassScript = #"""
     try { webkit.messageHandlers.glass.postMessage({ panels: found }); } catch (e) {}
   }
 
+  // Zen keeps the conversation as large as possible: the row of icons under
+  // each reply is hidden, and the input box becomes a single line sitting on
+  // the bottom edge of the window.
+  function compact() {
+    for (const b of document.querySelectorAll(
+        'main button[aria-label="Copy"], main button[aria-label="Good response"], main button[aria-label="Read aloud"], ' +
+        'main button[aria-label="Edit message"], main [data-testid="copy-turn-action-button"]')) {
+      if (b.closest('[data-glass-actions]') || b.closest('pre') || b.closest(COMPOSER)) continue;
+      let e = b;
+      for (let p = e.parentElement; p && p.offsetHeight <= 60 &&
+           !p.matches('article, main, [data-message-author-role]') && !p.querySelector('[data-message-author-role], pre');
+           p = e.parentElement) e = p;
+      if (e !== b) e.setAttribute('data-glass-actions', '');
+    }
+    const form = document.querySelector('form:has(textarea), form:has([contenteditable])');
+    if (!form) return;
+    // The input box is a grid: text on the first row, buttons on the second.
+    let grid = form.querySelector('[data-glass-row]');
+    if (!grid) {
+      for (const el of form.querySelectorAll('*')) {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'grid' && cs.gridTemplateColumns.split(' ').length >= 3 &&
+            el.querySelector('textarea, [contenteditable]')) { grid = el; break; }
+      }
+    }
+    // Buttons that zen leaves out of the input box; anything else (Dictate,
+    // its own confirm and cancel buttons, Stop) stays.
+    for (const b of form.querySelectorAll('button, [role="button"]')) {
+      const label = (b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('data-testid') || '');
+      const drop = /add files|attach|composer-plus|model|\bsend\b|send-button|voice/i.test(label) && !/dictat|stop/i.test(label);
+      if (drop) b.setAttribute('data-glass-zenhide', ''); else b.removeAttribute('data-glass-zenhide');
+    }
+    const flat = (el, on) => {
+      for (const side of ['padding-bottom', 'margin-bottom']) {
+        if (on) el.style.setProperty(side, '0px', 'important'); else el.style.removeProperty(side);
+      }
+      if (on) el.setAttribute('data-glass-flat', ''); else el.removeAttribute('data-glass-flat');
+    };
+    const ROW = ['grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'align-items', 'padding-bottom', 'padding-top'];
+    const CELL = ['grid-row', 'grid-column', 'grid-area', 'min-height', 'order'];
+    if (G.zen) {
+      if (grid) {
+        grid.style.setProperty('grid-template-areas', 'none', 'important');
+        grid.style.setProperty('grid-template-columns', 'auto minmax(0, 1fr) auto', 'important');
+        grid.style.setProperty('grid-template-rows', 'auto', 'important');
+        grid.style.setProperty('align-items', 'center', 'important');
+        grid.style.setProperty('padding-top', '4px', 'important');
+        grid.style.setProperty('padding-bottom', '4px', 'important');
+        grid.setAttribute('data-glass-row', '');
+        let seenText = false;
+        for (const cell of grid.children) {
+          const text = !!cell.querySelector('textarea, [contenteditable]');
+          if (!text && cell.offsetHeight === 0 && !cell.hasAttribute('data-glass-cell')) continue; // overlays
+          const col = text ? '2' : seenText ? '3' : '1';
+          if (text) seenText = true;
+          cell.style.setProperty('grid-area', '1 / ' + col + ' / 2 / ' + (+col + 1), 'important');
+          cell.style.setProperty('min-height', '0px', 'important');
+          cell.setAttribute('data-glass-cell', text ? 'text' : '');
+        }
+      }
+      // Nothing below the input box: it rests on the window's bottom edge.
+      for (let p = form; p && p !== document.body; p = p.parentElement) {
+        if (!p.hasAttribute('data-glass-flat')) flat(p, true);
+        // The page also pads below the box with an empty ::after block.
+        if (!p.hasAttribute('data-glass-noafter')) {
+          const after = getComputedStyle(p, '::after');
+          const h = parseFloat(after.height);
+          if (after.content !== 'none' && after.display === 'block' && h > 0 && h < 80) p.setAttribute('data-glass-noafter', '');
+        }
+      }
+    } else {
+      for (const g of document.querySelectorAll('[data-glass-row]')) {
+        for (const prop of ROW) g.style.removeProperty(prop);
+        g.removeAttribute('data-glass-row');
+      }
+      for (const c of document.querySelectorAll('[data-glass-cell]')) {
+        for (const prop of CELL) c.style.removeProperty(prop);
+        c.removeAttribute('data-glass-cell');
+      }
+      document.querySelectorAll('[data-glass-flat]').forEach((el) => flat(el, false));
+      document.querySelectorAll('[data-glass-noafter]').forEach((el) => el.removeAttribute('data-glass-noafter'));
+    }
+  }
+
   // Signed out, the page's header is the way to sign in, so zen leaves it alone.
   function markHeaders() {
     for (const h of document.querySelectorAll('body header')) {
@@ -411,14 +499,14 @@ let glassScript = #"""
     timer = 0;
     const nodes = queued; queued = new Set();
     for (const n of nodes) if (n.isConnected) scan(n);
-    try { markHeaders(); markFinePrint(); } catch (e) { G.lastError = 'mark: ' + e; }
+    try { markHeaders(); markFinePrint(); compact(); } catch (e) { G.lastError = 'mark: ' + e; }
   }
 
   function start() {
     writeStyle();
     document.documentElement.appendChild(style);
     scan();
-    if (document.body) { markHeaders(); markFinePrint(); }
+    if (document.body) { markHeaders(); markFinePrint(); compact(); }
     new MutationObserver((records) => {
       for (const r of records) {
         for (const n of r.addedNodes) if (n.nodeType === 1) queued.add(n);
@@ -429,7 +517,7 @@ let glassScript = #"""
     setInterval(() => {
       if (document.hidden) return;
       // Each step is independent: a failure in one must not stop the others.
-      for (const step of [revalidate, scan, markFinePrint, markHeaders]) {
+      for (const step of [revalidate, scan, markFinePrint, markHeaders, compact]) {
         try { step(); } catch (e) { G.lastError = step.name + ': ' + e; }
       }
     }, 3000);
@@ -442,9 +530,9 @@ let glassScript = #"""
     addEventListener('load', () => scan());
   }
 
-  G.rescan = () => { revalidate(); scan(); markHeaders(); markFinePrint(); };
+  G.rescan = () => { revalidate(); scan(); markHeaders(); markFinePrint(); compact(); };
   G.setAlpha = (v) => { G.alpha = v; writeStyle(); };
-  G.setZen = (v) => { G.zen = !!v; writeStyle(); };
+  G.setZen = (v) => { G.zen = !!v; writeStyle(); try { compact(); } catch (e) { G.lastError = 'compact: ' + e; } };
   G.setText = (v) => { G.text = String(v); writeStyle(); };
   // Height of the window's title bar over the page, in page pixels (0 = none).
   G.setTopInset = (px) => { G.topInset = Math.max(0, +px || 0); writeStyle(); };
@@ -467,6 +555,7 @@ let glassScript = #"""
     html: getComputedStyle(document.documentElement).backgroundColor,
     alpha: G.alpha, zen: G.zen, error: G.lastError || null, hidden: document.hidden,
     url: location.href, sidebarOpen: sidebarOpen(), topInset: G.topInset,
+    oneRow: !!document.querySelector('[data-glass-row]'), actionsHidden: document.querySelectorAll('[data-glass-actions]').length,
   });
 
   if (document.documentElement) start();
