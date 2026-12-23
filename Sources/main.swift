@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     // MARK: Launch
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        sidebarHidden = true // every launch starts in the clean, sidebar-less layout
         buildWindow()
         buildMenu()
         setUpListener()
@@ -158,8 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         webView.setValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = .clear
         webView.isInspectable = true
-        // Text starts at 70% so the window can be kept small.
-        webView.pageZoom = CGFloat(defaults.object(forKey: "pageZoom") as? Double ?? 0.7)
+        // Text starts at 75% so the window can be kept small.
+        webView.pageZoom = CGFloat(defaults.object(forKey: "textZoom") as? Double ?? 0.75)
         webView.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(webView)
 
@@ -258,7 +259,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func applySidebar() {
         // The page reports CSS pixels; the window works in points.
         leading.constant = sidebarHidden ? -(sidebarWidth * webView.pageZoom).rounded() : 0
-        sidebarItem?.title = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -310,7 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         view.addItem(submenu(styleMenu, title: "Glass Style"))
         view.addItem(.separator())
-        sidebarItem = view.addItem(withTitle: "Show Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
+        sidebarItem = view.addItem(withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
         sidebarItem.keyEquivalentModifierMask = [.command, .shift]
         zenItem = view.addItem(withTitle: "Zen Mode", action: #selector(toggleZen), keyEquivalent: "z")
         zenItem.keyEquivalentModifierMask = [.command, .control]
@@ -503,10 +503,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func toggleSidebar() {
-        sidebarHidden.toggle()
-        applySidebar()
-        webView.evaluateJavaScript("window.__glass && window.__glass.setSidebarHidden(\(sidebarHidden))")
-        installGlassScript(into: webView.configuration.userContentController)
+        webView.evaluateJavaScript("window.__glass ? window.__glass.toggleSidebar() : true") { result, _ in
+            self.sidebarHidden = (result as? Bool) ?? true
+            self.applySidebar()
+            self.installGlassScript(into: self.webView.configuration.userContentController)
+        }
     }
 
     @objc func toggleZen() {
@@ -522,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func goForward() { webView.goForward() }
     func setZoom(_ value: CGFloat) {
         let zoom = (min(max(value, 0.4), 3) * 100).rounded() / 100
-        defaults.set(Double(zoom), forKey: "pageZoom")
+        defaults.set(Double(zoom), forKey: "textZoom")
         webView.pageZoom = zoom
         applySidebar()
     }
@@ -648,6 +649,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard webView === self.webView else { return }
         if !ranListenTests, debugLog {
             ranListenTests = true
+            Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+                webView.evaluateJavaScript("window.__glass ? (window.__glass.rescan(), window.__glass.stats()) : 'no glass script'") { result, error in
+                    dlog("stats", result ?? error ?? "nil")
+                }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.runListenTests() }
         }
         guard let path = ProcessInfo.processInfo.environment["GLASS_DEBUG_SNAPSHOT"] else { return }

@@ -17,10 +17,17 @@ let glassScript = #"""
     '[data-radix-popper-content-wrapper],[data-radix-menu-content]';
   // The input box is the one thing that keeps a faint tint, so it can be found.
   const COMPOSER = 'form, #thread-bottom-container, [data-testid*="composer"]';
-  const INTERACTIVE = 'button, a, [role="button"], [role="switch"], input, select, label';
+  const USER_BUBBLE =
+    '[data-user-message-bubble], [data-message-role="user"] *, [data-message-author-role="user"] *';
+  const INTERACTIVE = 'button, a, input, select, label';
   // Inside the conversation itself (message bubbles, code blocks and the like).
   function inThread(el) {
-    return !!el.closest('main') && !el.closest(COMPOSER) && !el.closest(INTERACTIVE);
+    // Only real controls are left alone, and only the element itself is
+    // checked: on narrow layouts a message bubble is a tappable role="button"
+    // div that sits inside a button.
+    if (!el.closest('main') || el.closest(COMPOSER)) return false;
+    // The user's own bubble is cleared even when the page builds it as a button.
+    return el.matches(USER_BUBBLE) || !el.matches(INTERACTIVE);
   }
   const SKIP = new Set(['IMG', 'VIDEO', 'CANVAS', 'IFRAME', 'PICTURE', 'SVG']);
   const BLUR = 'blur(24px) saturate(1.5)';
@@ -36,6 +43,7 @@ let glassScript = #"""
       ':root{--glass-a:' + a + '%;--glass-p:' + a / 2 + '%;--glass-c:' +
       Math.max(16, a) + '%;--glass-e:' + Math.max(84, a) + '%}' +
       'html{background:transparent !important}' +
+      '[data-glass-pseudo]::before,[data-glass-pseudo]::after{background:transparent !important}' +
       (G.zen
         ? HEADER + '{opacity:0 !important;transition:opacity .2s}' +
           HEADER + ':hover,' + HEADER + ':focus-within{opacity:1 !important}' +
@@ -90,6 +98,12 @@ let glassScript = #"""
       value = mix(bg, !isBody && el.closest(COMPOSER) ? '--glass-c' : '--glass-a');
     }
     el.style.setProperty('background-color', value, 'important');
+    // A plain colour gradient painted over the background would stay solid.
+    const image = getComputedStyle(el).backgroundImage;
+    if (image.includes('gradient') && !image.includes('url(')) {
+      el.style.setProperty('background-image', 'none', 'important');
+      el.setAttribute('data-glass-image', '');
+    }
     if (blur) {
       el.style.setProperty('-webkit-backdrop-filter', BLUR, 'important');
       el.style.setProperty('backdrop-filter', BLUR, 'important');
@@ -99,6 +113,10 @@ let glassScript = #"""
 
   function unpaint(el) {
     el.style.removeProperty('background-color');
+    if (el.hasAttribute('data-glass-image')) {
+      el.style.removeProperty('background-image');
+      el.removeAttribute('data-glass-image');
+    }
     if (el.getAttribute('data-glass') === 'blur') {
       el.style.removeProperty('-webkit-backdrop-filter');
       el.style.removeProperty('backdrop-filter');
@@ -108,7 +126,8 @@ let glassScript = #"""
 
   // A small hovered element may be showing a temporary highlight colour.
   function transient(el) {
-    return el !== document.body && el.offsetHeight < 120 && el.matches(':hover');
+    // The input box is exempt: the mouse usually rests on it.
+    return el !== document.body && el.offsetHeight < 120 && el.matches(':hover') && !el.closest(COMPOSER);
   }
 
   function treat(el) {
@@ -123,12 +142,28 @@ let glassScript = #"""
       // Thin strips only count when they are decorative overlays (fade edges).
       if (h < 28 && getComputedStyle(el).pointerEvents !== 'none') return;
     }
+    markPseudo(el);
     if (transient(el)) return;
     const bg = getComputedStyle(el).backgroundColor;
     if (alphaOf(bg) < 0.9) return;
     original.set(el, bg);
     treated.add(el);
     paint(el, bg);
+  }
+
+  // Wide elements whose ::before or ::after paints a solid colour (the strip
+  // behind the input box) are tagged so the stylesheet can clear it.
+  function markPseudo(el) {
+    if (el.hasAttribute('data-glass-pseudo') || el.offsetWidth < 150) return;
+    for (const which of ['::before', '::after']) {
+      const cs = getComputedStyle(el, which);
+      if (cs.content === 'none') continue;
+      const solidImage = cs.backgroundImage.includes('gradient') && !cs.backgroundImage.includes('url(');
+      if (alphaOf(cs.backgroundColor) >= 0.9 || solidImage) {
+        const r = el.getBoundingClientRect();
+        if (r.width >= 150 && r.height >= 20) { el.setAttribute('data-glass-pseudo', ''); return; }
+      }
+    }
   }
 
   function scan(rootNode) {
@@ -254,7 +289,13 @@ let glassScript = #"""
       if (queued.size && !timer) timer = setTimeout(flush, 120);
     }).observe(document.documentElement, { childList: true, subtree: true });
 
-    setInterval(() => { if (!document.hidden) { revalidate(); scan(); markFinePrint(); } }, 3000);
+    setInterval(() => {
+      if (document.hidden) return;
+      // Each step is independent: a failure in one must not stop the others.
+      for (const step of [revalidate, scan, markFinePrint]) {
+        try { step(); } catch (e) { G.lastError = step.name + ': ' + e; }
+      }
+    }, 3000);
     setInterval(reportSidebar, 400);
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       setTimeout(() => { revalidate(); scan(); }, 200);
@@ -263,19 +304,25 @@ let glassScript = #"""
     addEventListener('load', () => scan());
   }
 
+  G.rescan = () => { revalidate(); scan(); };
   G.setAlpha = (v) => { G.alpha = v; writeStyle(); };
   G.setZen = (v) => { G.zen = !!v; writeStyle(); };
-  G.setSidebarHidden = (v) => {
-    G.hideSidebar = !!v;
+  // Opens the sidebar if it is closed and closes it if it is open, going by
+  // what the page is actually showing. Returns true when it ends up hidden.
+  G.toggleSidebar = () => {
+    const sb = findSidebar();
+    const r = sb ? sb.getBoundingClientRect() : null;
+    const open = !!r && r.width > 120 && r.right > 0;
+    G.hideSidebar = open;
     lastSidebarClick = 0;
-    if (!G.hideSidebar) pressSidebar('Open');
-    reportSidebar();
+    pressSidebar(open ? 'Close' : 'Open');
+    return G.hideSidebar;
   };
   G.stats = () => JSON.stringify({
     treated: treated.size,
     body: document.body && document.body.style.backgroundColor,
     html: getComputedStyle(document.documentElement).backgroundColor,
-    alpha: G.alpha, zen: G.zen, sidebar: lastSidebar, fine: !!fine,
+    alpha: G.alpha, zen: G.zen, error: G.lastError || null, hidden: document.hidden,
     url: location.href,
   });
 
