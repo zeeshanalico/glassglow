@@ -10,7 +10,7 @@ let glassScript = #"""
   if (window.__glass) return;
   // Only ChatGPT itself is restyled; sign-in pages and other sites are left alone.
   if (!/(^|\.)chatgpt\.com$/.test(location.hostname)) return;
-  const G = (window.__glass = { alpha: __ALPHA__, zen: __ZEN__, hideSidebar: __HIDESB__ });
+  const G = (window.__glass = { alpha: __ALPHA__, zen: __ZEN__, hideSidebar: __HIDESB__, topInset: __TOP__ });
 
   const ELEVATED =
     '[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],[popover],' +
@@ -20,6 +20,9 @@ let glassScript = #"""
   const USER_BUBBLE =
     '[data-user-message-bubble], [data-message-role="user"] *, [data-message-author-role="user"] *';
   const INTERACTIVE = 'button, a, input, select, label';
+  const SIDEBAR =
+    '#ds-sidebar, #stage-slideover-sidebar, #browser-sidebar-popover, [id$="sidebar-popover"], ' +
+    'nav[aria-label="Chat history"], [role="complementary"][aria-label="Sidebar"]';
   // Inside the conversation itself (message bubbles, code blocks and the like).
   function inThread(el) {
     // Only real controls are left alone, and only the element itself is
@@ -38,16 +41,23 @@ let glassScript = #"""
 
   function writeStyle() {
     const a = Math.max(0, Math.min(100, G.alpha));
-    const HEADER = 'body header:not(article header)';
+    // A header holding the Log in button stays, or there is no way to sign in.
+    const HEADER = 'body header:not(article header):not([data-glass-keep])';
     style.textContent =
       ':root{--glass-a:' + a + '%;--glass-p:' + a / 2 + '%;--glass-c:' +
-      Math.max(16, a) + '%;--glass-e:' + Math.max(84, a) + '%}' +
+      Math.max(8, a) + '%;--glass-e:' + Math.max(35, a) + '%}' +
       'html{background:transparent !important}' +
       '[data-glass-pseudo]::before,[data-glass-pseudo]::after{background:transparent !important}' +
       (G.zen
-        ? HEADER + '{opacity:0 !important;transition:opacity .2s}' +
-          HEADER + ':hover,' + HEADER + ':focus-within{opacity:1 !important}' +
-          '[data-glass-fine]{opacity:0 !important;pointer-events:none !important}'
+        // Zen: the page's own header is gone, and when the page runs up under
+        // the window's title bar, text fades out before it reaches the buttons.
+        ? HEADER + '{opacity:0 !important;pointer-events:none !important}' +
+          '[data-glass-fine]{opacity:0 !important;pointer-events:none !important}' +
+          (G.topInset > 0
+            ? 'main{-webkit-mask-image:linear-gradient(to bottom,transparent ' + Math.round(G.topInset * 0.7) +
+              'px,#000 ' + Math.round(G.topInset * 1.7) + 'px);mask-image:linear-gradient(to bottom,transparent ' +
+              Math.round(G.topInset * 0.7) + 'px,#000 ' + Math.round(G.topInset * 1.7) + 'px)}'
+            : '')
         : '');
   }
 
@@ -74,7 +84,9 @@ let glassScript = #"""
   // Decide how one element should be painted, given its real background.
   function paint(el, bg) {
     const isBody = el === document.body;
-    const elevatedRoot = el.closest(ELEVATED);
+    // The sidebar is a clear, blurred pane, even where the page builds it as a dialog.
+    const side = !isBody && el.closest(SIDEBAR);
+    const elevatedRoot = side ? null : el.closest(ELEVATED);
     const parent = glassAncestor(el);
     const sameAsParent =
       !isBody && parent && original.get(parent) === bg &&
@@ -88,6 +100,9 @@ let glassScript = #"""
       const cs = getComputedStyle(el);
       blur = cs.pointerEvents !== 'none' && el.offsetHeight < innerHeight * 0.6 &&
         (cs.position === 'sticky' || cs.position === 'fixed');
+    } else if (side) {
+      value = mix(bg, '--glass-c');
+      blur = el.offsetHeight >= innerHeight * 0.6;
     } else if (elevatedRoot) {
       value = mix(bg, '--glass-e');
       blur = true;
@@ -113,7 +128,7 @@ let glassScript = #"""
 
   function unpaint(el) {
     el.style.removeProperty('background-color');
-    if (el.hasAttribute('data-glass-image')) {
+    if (el.getAttribute('data-glass-image') === '') {
       el.style.removeProperty('background-image');
       el.removeAttribute('data-glass-image');
     }
@@ -144,8 +159,27 @@ let glassScript = #"""
     }
     markPseudo(el);
     if (transient(el)) return;
-    const bg = getComputedStyle(el).backgroundColor;
-    if (alphaOf(bg) < 0.9) return;
+    const cs = getComputedStyle(el);
+    const bg = cs.backgroundColor;
+    if (alphaOf(bg) < 0.9) {
+      // A see-through dark sheet over the whole page (the dimming behind an open
+      // sidebar or dialog) would shade the glass.
+      if (alphaOf(bg) > 0.05 && el !== document.body && !el.hasAttribute('data-glass-dim') &&
+          (cs.position === 'fixed' || cs.position === 'absolute') &&
+          el.offsetWidth >= innerWidth * 0.9 && el.offsetHeight >= innerHeight * 0.9) {
+        el.style.setProperty('background-color', 'transparent', 'important');
+        el.setAttribute('data-glass-dim', '');
+      }
+      // No solid colour, but a wide colour gradient (the fade bands above and
+      // below the conversation) would still paint a dark strip.
+      const image = cs.backgroundImage;
+      if (el.offsetWidth >= 150 && image.includes('gradient') && !image.includes('url(') &&
+          cs.webkitBackgroundClip !== 'text' && !el.hasAttribute('data-glass-image')) {
+        el.style.setProperty('background-image', 'none', 'important');
+        el.setAttribute('data-glass-image', 'only');
+      }
+      return;
+    }
     original.set(el, bg);
     treated.add(el);
     paint(el, bg);
@@ -201,9 +235,10 @@ let glassScript = #"""
 
   // The sidebar's right edge, so the app can slide the page left to hide it.
   let lastSidebar = -1;
+  let lastOpen = null;
+  let lastKeep = null;
   function findSidebar() {
-    let el = document.querySelector(
-      '#ds-sidebar, #stage-slideover-sidebar, nav[aria-label="Chat history"], [role="complementary"][aria-label="Sidebar"]');
+    let el = document.querySelector(SIDEBAR);
     if (!el) return null;
     while (el.parentElement && el.parentElement !== document.body) {
       const w = el.parentElement.getBoundingClientRect().width;
@@ -213,14 +248,31 @@ let glassScript = #"""
     return el;
   }
   // ChatGPT's own open/close sidebar button, if one is showing.
+  // The page words it differently by layout and sign-in state ("Open sidebar",
+  // "Show sidebar", a toggle with aria-expanded), so match loosely.
+  const SIDEBAR_WORDS = { Open: /^(open|show|expand)\b.*sidebar/i, Close: /^(close|hide|collapse)\b.*sidebar/i };
   function sidebarButton(kind) {
     const list = document.querySelectorAll(
-      'button[aria-label="' + kind + ' sidebar"], [data-testid="' + kind.toLowerCase() + '-sidebar-button"]');
+      'button[aria-label*="sidebar" i], button[data-testid*="sidebar"], button[aria-controls*="sidebar"]');
     for (const b of list) {
+      const label = b.getAttribute('aria-label') || '';
+      const id = b.getAttribute('data-testid') || '';
+      const expanded = b.getAttribute('aria-expanded');
+      const fits = SIDEBAR_WORDS[kind].test(label) || id === kind.toLowerCase() + '-sidebar-button' ||
+        (b.hasAttribute('aria-controls') && expanded === (kind === 'Close' ? 'true' : 'false'));
+      if (!fits) continue;
       const r = b.getBoundingClientRect();
       if (r.width > 0 && r.height > 0 && !b.closest('[inert]')) return b;
     }
     return null;
+  }
+  function sidebarOpen() {
+    const sb = findSidebar();
+    if (sb) {
+      const r = sb.getBoundingClientRect();
+      if (r.width > 120 && r.right > 0 && getComputedStyle(sb).visibility !== 'hidden') return true;
+    }
+    return !!document.querySelector('button[aria-controls*="sidebar"][aria-expanded="true"]');
   }
   let lastSidebarClick = 0;
   function pressSidebar(kind) {
@@ -230,24 +282,48 @@ let glassScript = #"""
     b.click();
     return true;
   }
+  // The sidebar is closed automatically once per request (page load, or the
+  // app's toggle). After that the page's own sidebar button is left to work.
+  let hideDone = false;
   function reportSidebar() {
     let px = 0;
     const sb = findSidebar();
-    if (sb) {
-      const r = sb.getBoundingClientRect();
-      // While the sidebar should be hidden, close it with the page's own
-      // button so the layout reflows properly at any window size. What is
-      // left (a slim icon rail on wide layouts) is slid out of the window.
-      if (G.hideSidebar && r.width > 120 && r.right > 0) {
+    const open = sidebarOpen();
+    if (G.hideSidebar && open) {
+      if (!hideDone) {
         if (sidebarButton('Close')) { pressSidebar('Close'); return; }
+      } else {
+        G.hideSidebar = false; // opened from the page itself
       }
-      if (Math.abs(r.left) <= 1 && r.width > 0 && r.right <= 420 && r.height >= innerHeight * 0.6) {
+    }
+    if (G.hideSidebar && !open) hideDone = true;
+    if (sb && !open) {
+      // What a closed sidebar leaves behind on wide layouts is a slim icon
+      // rail; the app slides the page left by its width to hide it.
+      const r = sb.getBoundingClientRect();
+      if (Math.abs(r.left) <= 1 && r.width > 0 && r.right <= 120 && r.height >= innerHeight * 0.6) {
         px = Math.round(r.right);
       }
     }
-    if (px === lastSidebar) return;
+    const keep = !!document.querySelector('header[data-glass-keep]');
+    if (px === lastSidebar && open === lastOpen && keep === lastKeep) return;
     lastSidebar = px;
-    try { webkit.messageHandlers.glass.postMessage({ sidebar: px }); } catch (e) {}
+    lastOpen = open;
+    lastKeep = keep;
+    try { webkit.messageHandlers.glass.postMessage({ sidebar: px, open: open, header: keep }); } catch (e) {}
+  }
+
+  // Signed out, the page's header is the way to sign in, so zen leaves it alone.
+  function markHeaders() {
+    for (const h of document.querySelectorAll('body header')) {
+      if (h.closest('article')) continue;
+      let login = false;
+      for (const b of h.querySelectorAll('button, a')) {
+        if (/^\s*(log in|sign in|sign up)/i.test(b.textContent || '')) { login = true; break; }
+      }
+      if (login) h.setAttribute('data-glass-keep', '');
+      else h.removeAttribute('data-glass-keep');
+    }
   }
 
   // The small disclaimer line under the input box, hidden in zen mode.
@@ -276,12 +352,14 @@ let glassScript = #"""
     timer = 0;
     const nodes = queued; queued = new Set();
     for (const n of nodes) if (n.isConnected) scan(n);
+    try { markHeaders(); markFinePrint(); } catch (e) { G.lastError = 'mark: ' + e; }
   }
 
   function start() {
     writeStyle();
     document.documentElement.appendChild(style);
     scan();
+    if (document.body) { markHeaders(); markFinePrint(); }
     new MutationObserver((records) => {
       for (const r of records) {
         for (const n of r.addedNodes) if (n.nodeType === 1) queued.add(n);
@@ -292,7 +370,7 @@ let glassScript = #"""
     setInterval(() => {
       if (document.hidden) return;
       // Each step is independent: a failure in one must not stop the others.
-      for (const step of [revalidate, scan, markFinePrint]) {
+      for (const step of [revalidate, scan, markFinePrint, markHeaders]) {
         try { step(); } catch (e) { G.lastError = step.name + ': ' + e; }
       }
     }, 3000);
@@ -304,18 +382,22 @@ let glassScript = #"""
     addEventListener('load', () => scan());
   }
 
-  G.rescan = () => { revalidate(); scan(); };
+  G.rescan = () => { revalidate(); scan(); markHeaders(); markFinePrint(); };
   G.setAlpha = (v) => { G.alpha = v; writeStyle(); };
   G.setZen = (v) => { G.zen = !!v; writeStyle(); };
+  // Height of the window's title bar over the page, in page pixels (0 = none).
+  G.setTopInset = (px) => { G.topInset = Math.max(0, +px || 0); writeStyle(); };
   // Opens the sidebar if it is closed and closes it if it is open, going by
   // what the page is actually showing. Returns true when it ends up hidden.
   G.toggleSidebar = () => {
-    const sb = findSidebar();
-    const r = sb ? sb.getBoundingClientRect() : null;
-    const open = !!r && r.width > 120 && r.right > 0;
+    const open = sidebarOpen();
     G.hideSidebar = open;
+    hideDone = false;
     lastSidebarClick = 0;
-    pressSidebar(open ? 'Close' : 'Open');
+    if (!pressSidebar(open ? 'Close' : 'Open') && open) {
+      // No close button showing: the sidebar is a popover, which Escape closes.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    }
     return G.hideSidebar;
   };
   G.stats = () => JSON.stringify({
@@ -323,7 +405,7 @@ let glassScript = #"""
     body: document.body && document.body.style.backgroundColor,
     html: getComputedStyle(document.documentElement).backgroundColor,
     alpha: G.alpha, zen: G.zen, error: G.lastError || null, hidden: document.hidden,
-    url: location.href,
+    url: location.href, sidebarOpen: sidebarOpen(), topInset: G.topInset,
   });
 
   if (document.documentElement) start();

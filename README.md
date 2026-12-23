@@ -1,32 +1,135 @@
 # Glass Chat
 
-A small native macOS app that shows chatgpt.com in a see-through glass window.
-It uses your normal ChatGPT account in an embedded web view; no API key.
+A small native macOS app that shows ChatGPT in a see-through glass window.
+It uses your normal ChatGPT account in an embedded web view: no API key and no
+extra subscription.
 
-Requires macOS 26 and the Xcode command line tools.
+- Clear or blurred window, with adjustable background opacity and blur
+- Zen mode: only the conversation and the input box, filling the whole window
+- Works in a small window; text starts at 75% size
+- Listen: records the sound your Mac is playing, transcribes it on the Mac and
+  puts the text in the chat input
+- Control+Option+Space shows or hides the window from any app
 
-## Build
+## Requirements
+
+- A Mac with Apple silicon running macOS 26 or later
+- To build from source: the Xcode command line tools (`xcode-select --install`)
+
+## Install
+
+### Option 1: download the app
+
+1. Open the [latest release](../../releases/latest) and download `Glass-Chat.zip`.
+2. Unzip it and drag **Glass Chat** into your Applications folder.
+3. The app is not notarised by Apple, so the first launch needs one extra step:
+   right-click the app, choose **Open**, then **Open** again. If macOS still
+   refuses, run this once:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Glass Chat.app"
+   ```
+
+### Option 2: build it yourself
 
 ```bash
-./build.sh
+git clone https://github.com/zeeshanalico/glass-chat.git
 ```
 
-This produces `Glass Chat.app` next to the script. Copy it to `/Applications`.
+```bash
+cd glass-chat && ./build.sh
+```
 
-## Features
+```bash
+cp -R "Glass Chat.app" /Applications/
+```
 
-- Clear or blurred window background, with Background Opacity and Blur sliders (View menu)
-- Zen mode: sidebar, top bar and disclaimer hidden; View > Show Sidebar (Cmd+Shift+S) brings the sidebar back
-- Control+Option+Space shows or hides the window from any app
-- Listen: records the sound the Mac is playing, stops on silence, when you speak, or by hand
-  (Control+Option+R), transcribes it on-device and puts the text in the chat input
+`build.sh` compiles the Swift sources, draws the icon and signs the app for
+local use. It produces `Glass Chat.app` next to the script.
 
-## Layout
+## First run
 
-- `Sources/main.swift` – window, menus, hotkeys, web view
-- `Sources/Glass.swift` – the script injected into ChatGPT's page to make it transparent
+1. Open **Glass Chat** from Applications.
+2. Sign in to ChatGPT in the window. Google, Apple and Microsoft sign-in open in
+   a normal solid window and close themselves when done.
+3. The first time you use Listen, macOS asks for permission:
+   - **Screen & System Audio Recording** – to record the sound the Mac plays
+   - **Microphone** – only used to notice that you started speaking
+   - **Speech Recognition** – to turn the recording into text on the Mac
+
+   You can change these later in System Settings › Privacy & Security.
+
+Rebuilding the app from source resets these permissions, because each local
+build is signed afresh; macOS will simply ask again.
+
+## Using it
+
+The four buttons at the top right of the window:
+
+| Button | What it does | Shortcut |
+| --- | --- | --- |
+| Sidebar | Shows or hides ChatGPT's sidebar | Cmd+Shift+S |
+| Half circle | Background opacity and blur sliders | – |
+| Leaf | Zen mode on or off | Ctrl+Cmd+Z |
+| Record | Starts recording; press again to stop and add the text to the chat | Ctrl+Option+R |
+
+Everything is also in the menu bar:
+
+- **View** – Background Opacity, Blur, Glass Style, sidebar, Zen Mode, New Chat
+  (Cmd+N), Reload, text size (Cmd+plus, Cmd+minus, Cmd+0)
+- **Listen** – Start Recording, Discard Recording, and three switches:
+  - *Record Automatically When Sound Plays*
+  - *Stop When I Speak*
+  - *Send to ChatGPT Automatically*
+
+A recording stops on its own after 3 seconds of silence, when you start
+speaking (if that switch is on), after 10 minutes, or when you press the record
+button. If nothing audible plays for 12 seconds it stops and says so.
+
+Signed out, zen mode leaves ChatGPT's top bar visible so the **Log in** button
+can be reached.
+
+## Tests
+
+The page styling is covered by Playwright tests that run the app's real page
+script in WebKit against stand-in ChatGPT pages (they never contact chatgpt.com).
+
+```bash
+cd tests && npm install && npm run setup
+```
+
+```bash
+cd tests && npm test
+```
+
+They check the clear backgrounds, message bubbles, input box, opacity slider,
+zen mode and the sidebar toggle in signed-in, signed-out and wide layouts. The
+native parts (title-bar buttons, blur, recording) are not covered by them.
+
+## Troubleshooting
+
+- **A part of the page turned solid or dark.** ChatGPT changes its page often.
+  Press Cmd+R to reload; if it stays, the page script in `Sources/Glass.swift`
+  needs adjusting.
+- **Recording says no sound was heard.** Allow Glass Chat under System Settings ›
+  Privacy & Security › Screen & System Audio Recording, then try again.
+- **The text was copied instead of typed.** The input box could not be found;
+  paste with Cmd+V.
+- **The window is empty.** Check the internet connection; the app retries on
+  its own, or press Cmd+R.
+
+## Project layout
+
+- `Sources/main.swift` – window, title-bar buttons, menus, hotkeys, web view
+- `Sources/Glass.swift` – the script injected into ChatGPT's page
 - `Sources/Listen.swift` – system-audio recording, auto-stop and transcription
 - `make_icon.swift` – draws the app icon
+- `tests/` – Playwright tests for the page script
 
-The glass script and the chat-input insertion depend on ChatGPT's page structure
-and may need adjusting when the site changes.
+## Notes
+
+- This is an unofficial wrapper around the chatgpt.com website and is not
+  affiliated with OpenAI.
+- The adjustable blur uses a private macOS window call, so it could stop
+  working in a future macOS version; the Frosted and Liquid Glass styles do not
+  depend on it.

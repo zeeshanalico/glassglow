@@ -261,6 +261,7 @@ final class Listener {
     private let loudLevel: Float = 0.004
     private let silenceSeconds: TimeInterval = 3
     private let maxSeconds: TimeInterval = 600
+    private let noSoundSeconds: TimeInterval = 12
 
     init() {
         mic.onVoice = { [weak self] in
@@ -271,10 +272,13 @@ final class Listener {
 
     // MARK: Controls
 
-    func setAutoListen(_ on: Bool) {
+    /// Returns false when listening could not be switched on.
+    @discardableResult
+    func setAutoListen(_ on: Bool) -> Bool {
         autoListen = on
+        defer { updateWatchdog() }
         if on, state == .idle {
-            guard startTap() else { return }
+            guard startTap() else { autoListen = false; return false }
             state = .armed
             needQuietFirst = false
             onStatus?("Waiting for sound…", false)
@@ -282,6 +286,26 @@ final class Listener {
             tap.stop()
             state = .idle
             onStatus?("", false)
+        }
+        return true
+    }
+
+    // The audio callbacks drive the clock. If they stop arriving (the output
+    // device changed, or capture is not allowed), this keeps time instead, so a
+    // recording can never sit on "Recording" forever.
+    private var watchdog: Timer?
+    private var lastBuffer = Date()
+    private func updateWatchdog() {
+        let needed = state == .recording
+        if needed, watchdog == nil {
+            lastBuffer = Date()
+            watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                guard let self = self, self.state == .recording else { return }
+                if Date().timeIntervalSince(self.lastBuffer) > 1.5 { self.handle(0, fromTap: false) }
+            }
+        } else if !needed, let timer = watchdog {
+            timer.invalidate()
+            watchdog = nil
         }
     }
 
@@ -300,6 +324,7 @@ final class Listener {
 
     func cancel() {
         guard state == .recording else { return }
+        defer { updateWatchdog() }
         mic.stop()
         let url = fileURL
         queue.async {
@@ -340,8 +365,9 @@ final class Listener {
         DispatchQueue.main.async { self.handle(level) }
     }
 
-    private func handle(_ level: Float) {
+    private func handle(_ level: Float, fromTap: Bool = true) {
         let now = Date()
+        if fromTap { lastBuffer = now }
         let loud = level > loudLevel
         switch state {
         case .armed:
@@ -368,6 +394,8 @@ final class Listener {
             }
             let elapsed = now.timeIntervalSince(recordStart)
             if elapsed >= maxSeconds { return finish(reason: "time limit") }
+            // Nothing audible at all: stop instead of showing "Recording" for minutes.
+            if !heardSound, elapsed >= noSoundSeconds { return finish(reason: "no sound") }
             if now.timeIntervalSince(lastTick) >= 0.5 {
                 lastTick = now
                 onStatus?(String(format: "Recording %d:%02d", Int(elapsed) / 60, Int(elapsed) % 60), true)
@@ -394,15 +422,27 @@ final class Listener {
             if heard { for buffer in self.preroll { try? self.file?.write(from: buffer) } }
             self.preroll = []
             self.prerollFrames = 0
+            if self.file == nil {
+                // Never claim to be recording with nowhere to write.
+                DispatchQueue.main.async {
+                    guard self.state == .recording, self.fileURL == url else { return }
+                    self.mic.stop()
+                    self.rest(message: "Couldn't create the recording file", quietFirst: true)
+                }
+            }
         }
         if stopOnVoice { mic.start() }
         onStatus?("Recording 0:00", true)
+        updateWatchdog()
     }
 
     private func finish(reason: String) {
         guard state == .recording, let url = fileURL else { return }
         state = .processing
         mic.stop()
+        updateWatchdog()
+        // Nothing more to capture: don't keep tapping the Mac's sound while transcribing.
+        if !autoListen { tap.stop() }
         let length = Date().timeIntervalSince(recordStart)
         let heard = heardSound
         dlog("listen finish:", reason, "seconds:", length)
@@ -416,13 +456,15 @@ final class Listener {
         let cleanUp = { try? FileManager.default.removeItem(at: url) }
         guard heard, length >= 1.5 else {
             _ = cleanUp()
-            return rest(message: heard ? "Too short to use" : "No sound was playing", quietFirst: true)
+            return rest(
+                message: heard ? "Too short to use" : "No sound heard. If something was playing, allow audio recording in System Settings",
+                quietFirst: true)
         }
         onStatus?("Transcribing…", false)
         let done: (String?, String?) -> Void = { text, problem in
             _ = cleanUp()
             if let text = text { self.onResult?(text) }
-            self.rest(message: text == nil ? (problem ?? "Nothing recognised") : "Added to the chat", quietFirst: true)
+            self.rest(message: text == nil ? (problem ?? "Nothing recognised") : "Transcribed", quietFirst: true)
         }
         Recognizer.transcribe(url, done: done)
     }
@@ -430,7 +472,7 @@ final class Listener {
     /// Back to waiting (auto) or fully off (manual), leaving a short message.
     private func rest(message: String, quietFirst: Bool) {
         fileURL = nil
-        if autoListen, tap.isRunning {
+        if autoListen, startTap() {
             state = .armed
             needQuietFirst = quietFirst
             quietSince = nil
@@ -439,12 +481,18 @@ final class Listener {
             tap.stop()
             state = .idle
         }
+        updateWatchdog()
         onStatus?(message, false)
         clearStatus(after: 4)
     }
 
+    private var statusGeneration = 0
     private func clearStatus(after seconds: TimeInterval) {
+        statusGeneration += 1
+        let generation = statusGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            // A newer message has its own timer; don't wipe it early.
+            guard generation == self.statusGeneration else { return }
             switch self.state {
             case .idle: self.onStatus?("", false)
             case .armed: self.onStatus?("Waiting for sound…", false)

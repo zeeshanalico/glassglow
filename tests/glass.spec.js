@@ -1,0 +1,210 @@
+const { test, expect } = require('@playwright/test');
+const { open, backgroundAlpha } = require('./harness');
+
+const BUBBLE = '[data-user-message-bubble]';
+const painted = (page) => page.waitForFunction(() => document.querySelector('[data-user-message-bubble][data-glass]'));
+const sent = (page) => page.evaluate(() => window.__sent);
+
+test.describe('glass', () => {
+  test('page background is fully clear at 0% opacity', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    expect(await backgroundAlpha(page, 'html')).toBe(0);
+    expect(await backgroundAlpha(page, 'body')).toBe(0);
+  });
+
+  test("the user's bubble has no background, even when the page builds it as a button", async ({ page }) => {
+    await open(page);
+    await painted(page);
+    expect(await backgroundAlpha(page, BUBBLE)).toBe(0);
+  });
+
+  test('code blocks in the conversation are cleared', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    expect(await backgroundAlpha(page, 'pre')).toBe(0);
+  });
+
+  test('real controls keep their colour', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    expect(await backgroundAlpha(page, '.pill')).toBe(1);
+    expect(await backgroundAlpha(page, '.send')).toBe(1);
+  });
+
+  test('the input box keeps only a faint tint and loses its gradient', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.08, 2);
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('form')).backgroundImage)).toBe('none');
+  });
+
+  test('the input box is cleared while the mouse rests on it', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await page.hover('form');
+    await page.evaluate(() => window.__glass.rescan());
+    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.08, 2);
+  });
+
+  test('the solid strip behind the input box is removed', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await expect(page.locator('#thread-bottom-container')).toHaveAttribute('data-glass-pseudo', '');
+    expect(await backgroundAlpha(page, '#thread-bottom-container', '::before')).toBe(0);
+  });
+
+  test('the dark fade band at the top of the conversation is removed', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('.fade-top')).backgroundImage)).toBe('none');
+  });
+
+  test('messages added later are cleared too', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await page.evaluate(() => {
+      const a = document.createElement('article');
+      a.innerHTML = '<button class="row"><div data-user-message-bubble id="later" role="button">a second message</div></button>';
+      document.querySelector('main').appendChild(a);
+    });
+    await page.waitForFunction(() => document.querySelector('#later[data-glass]'));
+    expect(await backgroundAlpha(page, '#later')).toBe(0);
+  });
+
+  test('background opacity follows the slider', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await page.evaluate(() => window.__glass.setAlpha(60));
+    expect(await backgroundAlpha(page, 'body')).toBeCloseTo(0.6, 2);
+    expect(await backgroundAlpha(page, BUBBLE)).toBeCloseTo(0.6, 2);
+    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.6, 2);
+    await page.evaluate(() => window.__glass.setAlpha(0));
+    expect(await backgroundAlpha(page, 'body')).toBe(0);
+  });
+
+  test('other sites, such as the Google sign-in page, are left alone', async ({ page }) => {
+    await open(page, { url: 'https://accounts.google.com/' });
+    await page.waitForLoadState('load');
+    expect(await page.evaluate(() => typeof window.__glass)).toBe('undefined');
+    expect(await backgroundAlpha(page, 'body')).toBe(1);
+  });
+});
+
+test.describe('zen mode', () => {
+  const header = (page) => page.evaluate(() => {
+    const cs = getComputedStyle(document.querySelector('header'));
+    return { opacity: cs.opacity, pointerEvents: cs.pointerEvents };
+  });
+  const mask = (page) => page.evaluate(() => {
+    const cs = getComputedStyle(document.querySelector('main'));
+    return cs.maskImage || cs.webkitMaskImage;
+  });
+
+  test('hides the page header and the disclaimer line', async ({ page }) => {
+    await open(page, { zen: true });
+    await painted(page);
+    expect(await header(page)).toEqual({ opacity: '0', pointerEvents: 'none' });
+    await page.waitForFunction(() => document.querySelector('[data-glass-fine]'));
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('.fine')).opacity)).toBe('0');
+  });
+
+  test('turning it off brings the header back', async ({ page }) => {
+    await open(page, { zen: true });
+    await painted(page);
+    await page.evaluate(() => window.__glass.setZen(false));
+    expect((await header(page)).opacity).toBe('1');
+    await page.evaluate(() => window.__glass.setZen(true));
+    expect((await header(page)).opacity).toBe('0');
+  });
+
+  test('fades text out under the title bar when the page fills the window', async ({ page }) => {
+    await open(page, { zen: true, topInset: 43 });
+    await painted(page);
+    expect(await mask(page)).toContain('linear-gradient');
+    await page.evaluate(() => window.__glass.setTopInset(0));
+    expect(await mask(page)).toBe('none');
+  });
+
+  test('no fade outside zen mode', async ({ page }) => {
+    await open(page, { zen: false, topInset: 43 });
+    await painted(page);
+    expect(await mask(page)).toBe('none');
+  });
+
+  test('signed out, the header with Log in stays so you can sign in', async ({ page }) => {
+    await open(page, { fixture: 'signedOut', zen: true });
+    await painted(page);
+    await expect(page.locator('header')).toHaveAttribute('data-glass-keep', '');
+    expect(await header(page)).toEqual({ opacity: '1', pointerEvents: 'auto' });
+    await expect.poll(async () => (await sent(page)).some((m) => m.header === true)).toBe(true);
+  });
+});
+
+test.describe('sidebar', () => {
+  const popover = '#browser-sidebar-popover';
+
+  test('signed in: the toggle opens and closes the sidebar', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    expect(await page.evaluate(() => window.__glass.toggleSidebar())).toBe(false);
+    await expect(page.locator(popover)).toBeVisible();
+    expect(await page.evaluate(() => window.__glass.toggleSidebar())).toBe(true);
+    await expect(page.locator(popover)).toHaveCount(0);
+  });
+
+  test('signed in: the open sidebar is a clear pane with no dark sheet behind it', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await page.evaluate(() => window.__glass.toggleSidebar());
+    await page.waitForFunction(() => document.querySelector('#browser-sidebar-popover[data-glass]') &&
+      document.querySelector('.backdrop[data-glass-dim]'));
+    expect(await backgroundAlpha(page, popover)).toBeCloseTo(0.08, 2);
+    expect(await backgroundAlpha(page, '.backdrop')).toBe(0);
+  });
+
+  test('signed in: an opened sidebar is not closed again behind your back', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await page.evaluate(() => window.__glass.toggleSidebar());
+    await page.waitForTimeout(2500);
+    await expect(page.locator(popover)).toBeVisible();
+    await expect.poll(async () => (await sent(page)).some((m) => m.open === true)).toBe(true);
+  });
+
+  test("signed in: the page's own sidebar button still works", async ({ page }) => {
+    await open(page, { zen: false });
+    await painted(page);
+    await page.waitForTimeout(600); // let the hide-on-load settle
+    await page.click('#toggle');
+    await page.waitForTimeout(2500);
+    await expect(page.locator(popover)).toBeVisible();
+  });
+
+  test('signed out: the toggle opens and closes the sidebar', async ({ page }) => {
+    await open(page, { fixture: 'signedOut' });
+    await painted(page);
+    const sidebar = page.locator('#stage-slideover-sidebar');
+    expect(await page.evaluate(() => window.__glass.toggleSidebar())).toBe(false);
+    await expect(sidebar).toHaveClass(/open/);
+    expect(await page.evaluate(() => window.__glass.toggleSidebar())).toBe(true);
+    await expect(sidebar).not.toHaveClass(/open/);
+  });
+
+  test('wide window: the sidebar is closed on load and its icon rail is reported', async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await open(page, { fixture: 'wide' });
+    await painted(page);
+    await expect(page.locator('#stage-slideover-sidebar')).toHaveClass(/rail/);
+    await expect.poll(async () => (await sent(page)).at(-1)).toMatchObject({ sidebar: 52, open: false });
+  });
+
+  test('wide window: left open when the app is told not to hide it', async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await open(page, { fixture: 'wide', hideSidebar: false });
+    await painted(page);
+    await page.waitForTimeout(1200);
+    await expect(page.locator('#stage-slideover-sidebar')).not.toHaveClass(/rail/);
+    await expect.poll(async () => (await sent(page)).at(-1)).toMatchObject({ sidebar: 0, open: true });
+  });
+});

@@ -48,6 +48,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     let listener = Listener()
     var ranListenTests = false
+    var sidebarOpen = false
+    var onChatGPT = true // false while the main view shows another site (a sign-in page)
+    var menuSliders: [Selector: NSSlider] = [:]
+    var headerKept = false // signed out: the page's header (with Log in) stays visible
+    var topNormal: NSLayoutConstraint!
+    var topZen: NSLayoutConstraint!
+    var recordButton: NSButton!
+    var zenButton: NSButton!
+    var controlsPopover: NSPopover?
     var statusLabel: NSTextField!
     var listenItem: NSMenuItem!
     var autoListenItem: NSMenuItem!
@@ -103,7 +112,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     // MARK: Launch
 
+    func applicationWillTerminate(_ notification: Notification) {
+        listener.cancel() // stops the tap and removes a half-made recording
+    }
+
+    /// Recordings left in the temporary folder by a run that did not exit cleanly.
+    func sweepOldRecordings() {
+        let folder = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasPrefix("glasschat-") && name.hasSuffix(".caf") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        sweepOldRecordings()
         sidebarHidden = true // every launch starts in the clean, sidebar-less layout
         buildWindow()
         buildMenu()
@@ -158,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         webView.allowsBackForwardNavigationGestures = true
         webView.setValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = .clear
-        webView.isInspectable = true
+        webView.isInspectable = debugLog // Web Inspector only for debugging runs
         // Text starts at 75% so the window can be kept small.
         webView.pageZoom = CGFloat(defaults.object(forKey: "textZoom") as? Double ?? 0.75)
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -169,11 +192,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let guide = window.contentLayoutGuide as! NSLayoutGuide
         leading = webView.leadingAnchor.constraint(equalTo: root.leadingAnchor)
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: guide.topAnchor),
             leading,
             webView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
+        // In zen mode the page fills the whole window, under the title bar.
+        topNormal = webView.topAnchor.constraint(equalTo: guide.topAnchor)
+        topZen = webView.topAnchor.constraint(equalTo: root.topAnchor)
+        applyZenLayout()
         applyGlassStyle()
 
         // A small spinner in the title bar while a page is loading, so the
@@ -182,12 +208,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(spinner)
+
+        // Buttons in the title bar: sidebar, look (opacity and blur), zen, record.
+        let sidebarButton = titleButton("sidebar.left", "Show or hide the sidebar (Cmd+Shift+S)", #selector(toggleSidebar))
+        let lookButton = titleButton("circle.lefthalf.filled", "Background opacity and blur", #selector(showLookControls(_:)))
+        zenButton = titleButton("leaf", "Zen mode (Ctrl+Cmd+Z)", #selector(toggleZen))
+        recordButton = titleButton("record.circle", "Record the Mac's sound and add it to the chat (Ctrl+Option+R)", #selector(toggleListening))
+        let stack = NSStackView(views: [spinner, sidebarButton, lookButton, zenButton, recordButton])
+        stack.orientation = .horizontal
+        stack.spacing = 4
+        stack.alignment = .centerY
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        // A title-bar accessory needs a fixed-size view to lay out in.
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 150, height: 28))
+        holder.addSubview(stack)
         NSLayoutConstraint.activate([
-            spinner.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            spinner.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
+            stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -10),
+            stack.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
         ])
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .trailing
+        accessory.view = holder
+        window.addTitlebarAccessoryViewController(accessory)
+        refreshButtons()
+
         statusLabel = NSTextField(labelWithString: "")
         statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
         statusLabel.textColor = .secondaryLabelColor
@@ -196,7 +240,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         NSLayoutConstraint.activate([
             statusLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             statusLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 7),
+            // Long messages are cut short instead of running under the buttons.
+            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 76),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -124),
         ])
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         loadingObservation = webView.observe(\.isLoading, options: [.initial, .new]) { view, _ in
             if view.isLoading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
@@ -204,6 +253,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
         window.center()
         window.setFrameAutosaveName("GlassChatMainWindow")
+        // The window is rebuilt on every launch, so macOS has nothing to restore
+        // (and should not ask about reopening windows after a crash).
+        window.isRestorable = false
     }
 
     func installGlassScript(into controller: WKUserContentController) {
@@ -212,8 +264,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             .replacingOccurrences(of: "__ALPHA__", with: String(Int(glassPercent)))
             .replacingOccurrences(of: "__ZEN__", with: zen ? "true" : "false")
             .replacingOccurrences(of: "__HIDESB__", with: sidebarHidden ? "true" : "false")
+            .replacingOccurrences(of: "__TOP__", with: String(Int(topInset)))
         controller.addUserScript(
             WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    func titleButton(_ symbol: String, _ help: String, _ action: Selector) -> NSButton {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help) ?? NSImage()
+        let button = NSButton(image: image, target: self, action: action)
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        button.contentTintColor = .secondaryLabelColor
+        button.toolTip = help
+        button.setAccessibilityLabel(help)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        return button
+    }
+
+    func setSymbol(_ button: NSButton, _ symbol: String, tint: NSColor) {
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.toolTip)
+        button.contentTintColor = tint
+    }
+
+    func refreshButtons() {
+        setSymbol(zenButton, zen ? "leaf.fill" : "leaf", tint: zen ? .controlAccentColor : .secondaryLabelColor)
+        let recording = listener.state == .recording
+        recordButton.isEnabled = listener.state != .processing
+        setSymbol(recordButton, recording ? "stop.circle.fill" : "record.circle",
+                  tint: recording ? .systemRed : .secondaryLabelColor)
+    }
+
+    /// Zen with the sidebar closed: the page runs up under the title bar.
+    var fullZen: Bool { zen && onChatGPT && !sidebarOpen && !headerKept }
+
+    /// Title-bar height over the page, in page pixels; 0 when the page sits below it.
+    var topInset: CGFloat {
+        // Called while the window is still being built, so nothing is assumed.
+        guard fullZen, let window = window, let web = webView, let content = window.contentView else { return 0 }
+        let bar = content.frame.height - window.contentLayoutRect.height
+        return (bar / max(web.pageZoom, 0.1)).rounded()
+    }
+
+    func applyZenLayout() {
+        topNormal.isActive = false
+        topZen.isActive = false
+        (fullZen ? topZen : topNormal)?.isActive = true
+        installGlassScript(into: webView.configuration.userContentController)
+        webView.evaluateJavaScript("window.__glass && window.__glass.setTopInset(\(Int(topInset)))")
+    }
+
+    /// A small panel under the title-bar button with the opacity and blur sliders.
+    @objc func showLookControls(_ sender: NSButton) {
+        if let open = controlsPopover, open.isShown { return open.close() }
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 230, height: 104))
+        func row(_ title: String, _ y: CGFloat, _ value: Double, _ max: Double, _ action: Selector) {
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 11)
+            label.textColor = .secondaryLabelColor
+            label.frame = NSRect(x: 16, y: y + 22, width: 200, height: 14)
+            let slider = NSSlider(value: value, minValue: 0, maxValue: max, target: self, action: action)
+            slider.isContinuous = true
+            slider.frame = NSRect(x: 14, y: y, width: 202, height: 22)
+            box.addSubview(label)
+            box.addSubview(slider)
+        }
+        row("Background opacity", 54, glassPercent, 100, #selector(opacityChanged(_:)))
+        row("Blur", 8, blurRadius, 60, #selector(blurChanged(_:)))
+        let controller = NSViewController()
+        controller.view = box
+        let popover = NSPopover()
+        popover.contentViewController = controller
+        popover.behavior = .transient
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        controlsPopover = popover
     }
 
     /// Swaps the material behind the page.
@@ -258,7 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /// Slides the page left so the sidebar sits outside the window.
     func applySidebar() {
         // The page reports CSS pixels; the window works in points.
-        leading.constant = sidebarHidden ? -(sidebarWidth * webView.pageZoom).rounded() : 0
+        // sidebarWidth is the slim rail a closed sidebar leaves; 0 while it is open.
+        leading.constant = -(sidebarWidth * webView.pageZoom).rounded()
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -266,6 +393,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
               let px = body["sidebar"] as? Double else { return }
         sidebarWidth = CGFloat(max(0, min(px, 420)))
         applySidebar()
+        let open = body["open"] as? Bool ?? sidebarOpen
+        let kept = body["header"] as? Bool ?? headerKept
+        if open != sidebarOpen || kept != headerKept {
+            sidebarOpen = open
+            headerKept = kept
+            applyZenLayout()
+        }
     }
 
     // MARK: Menu
@@ -360,6 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let slider = NSSlider(value: value, minValue: 0, maxValue: max, target: self, action: action)
         slider.isContinuous = true
         slider.frame = NSRect(x: 20, y: 4, width: 190, height: 24)
+        menuSliders[action] = slider
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 230, height: 32))
         box.addSubview(slider)
         let item = NSMenuItem()
@@ -371,6 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func opacityChanged(_ sender: NSSlider) {
         glassPercent = sender.doubleValue.rounded()
+        if let other = menuSliders[#selector(opacityChanged(_:))], other !== sender { other.doubleValue = glassPercent }
         webView.evaluateJavaScript("window.__glass && window.__glass.setAlpha(\(Int(glassPercent)))")
         installGlassScript(into: webView.configuration.userContentController)
     }
@@ -384,10 +520,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             self.statusLabel.stringValue = recording ? "● " + text : text
             self.statusLabel.textColor = recording ? .systemRed : .secondaryLabelColor
             self.listenItem.title = self.listener.state == .recording ? "Stop and Add to Chat" : "Start Recording"
+            self.refreshButtons()
         }
         listener.onResult = { [weak self] text in self?.addToChat(text) }
         refreshListenMenu()
-        if autoListen { listener.setAutoListen(true) }
+        if autoListen, !listener.setAutoListen(true) { autoListen = false }
     }
 
     func refreshListenMenu() {
@@ -401,7 +538,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func toggleAutoListen() {
         autoListen.toggle()
-        listener.setAutoListen(autoListen)
+        // If the Mac's sound can't be tapped, the setting goes back off.
+        if !listener.setAutoListen(autoListen) { autoListen = false }
         refreshListenMenu()
     }
 
@@ -420,9 +558,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /// If the box can't be found the text goes to the clipboard instead.
     func addToChat(_ text: String, done: ((String) -> Void)? = nil) {
         let script = """
+            // Only ever type into ChatGPT, never into whatever other page is showing.
+            if (!/(^|\\.)chatgpt\\.com$/.test(location.hostname)) return 'no-input';
             const el = document.querySelector('#prompt-textarea')
               || document.querySelector('form [contenteditable="true"]')
-              || document.querySelector('form textarea') || document.querySelector('textarea');
+              || document.querySelector('form textarea');
             if (!el) return 'no-input';
             el.focus();
             if (el.isContentEditable) {
@@ -435,7 +575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             if (!send) return 'inserted';
             await new Promise((r) => setTimeout(r, 500));
             const button = document.querySelector(
-              '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label*="Send" i]');
+              '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"]');
             if (button && !button.disabled) { button.click(); return 'sent'; }
             return 'inserted';
             """
@@ -455,6 +595,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /// Checks used while developing; they run only when asked for by environment variable.
     func runListenTests() {
         let env = ProcessInfo.processInfo.environment
+        if let js = env["GLASS_DEBUG_EVAL"] {
+            webView.evaluateJavaScript(js) { value, error in dlog("eval:", value ?? error ?? "nil") }
+        }
         if let path = env["GLASS_TEST_AUDIO"] {
             let url = URL(fileURLWithPath: path)
             let report: (String?, String?) -> Void = { text, problem in
@@ -493,6 +636,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func blurChanged(_ sender: NSSlider) {
         blurRadius = sender.doubleValue.rounded()
+        if let other = menuSliders[#selector(blurChanged(_:))], other !== sender { other.doubleValue = blurRadius }
         glassStyle = 3
         applyGlassStyle()
     }
@@ -513,6 +657,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func toggleZen() {
         zen.toggle()
         zenItem.state = zen ? .on : .off
+        applyZenLayout()
+        refreshButtons()
         webView.evaluateJavaScript("window.__glass && window.__glass.setZen(\(zen))")
         installGlassScript(into: webView.configuration.userContentController)
     }
@@ -525,6 +671,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let zoom = (min(max(value, 0.4), 3) * 100).rounded() / 100
         defaults.set(Double(zoom), forKey: "textZoom")
         webView.pageZoom = zoom
+        applyZenLayout()
+        installGlassScript(into: webView.configuration.userContentController)
         applySidebar()
     }
     @objc func zoomReset() { setZoom(1) }
@@ -612,6 +760,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         popup.center()
         popup.makeKeyAndOrderFront(nil)
         popups.append(popup)
+        // Closing it with the red button must let go of the page as well.
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: popup, queue: .main) { [weak self, weak popup] _ in
+            if let token = token { NotificationCenter.default.removeObserver(token) }
+            guard let self = self, let popup = popup else { return }
+            self.popups.removeAll { $0 === popup }
+            DispatchQueue.main.async { popup.contentView = nil }
+        }
         return child
     }
 
@@ -619,10 +776,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         dlog("didFail", error.localizedDescription)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        dlog("didFailProvisional", (error as NSError).code, error.localizedDescription)
+        let code = (error as NSError).code
+        dlog("didFailProvisional", code, error.localizedDescription)
+        // -999 is a cancelled load and 102 a download taking over; neither is a failure.
+        guard webView === self.webView, code != NSURLErrorCancelled, code != 102 else { return }
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.stringValue = "Can't reach ChatGPT. Trying again…"
+        let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self = self, !self.webView.isLoading, self.webView.url == nil || self.webView.url == failed else { return }
+            self.statusLabel.stringValue = ""
+            self.webView.load(URLRequest(url: failed ?? homeURL))
+        }
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         dlog("web process terminated")
+        // Otherwise the window stays empty until the app is restarted.
+        if webView === self.webView { webView.reload() }
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -639,6 +809,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let host = webView.url?.host?.lowercased() ?? ""
         let glassy = host == "chatgpt.com" || host.hasSuffix(".chatgpt.com")
         webView.setValue(!glassy, forKey: "drawsBackground")
+        if glassy != onChatGPT {
+            onChatGPT = glassy
+            applyZenLayout()
+        }
         if !glassy {
             sidebarWidth = 0
             applySidebar()
@@ -715,7 +889,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         let alert = NSAlert()
         alert.messageText = message
-        alert.beginSheetModal(for: window) { _ in completionHandler() }
+        alert.beginSheetModal(for: webView.window ?? window) { _ in completionHandler() }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
@@ -724,7 +898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         alert.messageText = message
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+        alert.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn) }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -732,7 +906,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
-        panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+        panel.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .OK ? panel.urls : nil) }
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
