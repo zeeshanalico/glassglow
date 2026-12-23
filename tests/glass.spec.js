@@ -208,3 +208,51 @@ test.describe('sidebar', () => {
     await expect.poll(async () => (await sent(page)).at(-1)).toMatchObject({ sidebar: 0, open: true });
   });
 });
+
+test.describe('text colour', () => {
+  const colour = (page, selector) => page.evaluate((sel) => getComputedStyle(document.querySelector(sel)).color, selector);
+  const shadow = (page, selector) => page.evaluate((sel) => getComputedStyle(document.querySelector(sel)).textShadow, selector);
+  const WHITE = 'rgb(255, 255, 255)', BLACK = 'rgb(0, 0, 0)';
+
+  test("by default the page's own colours are kept", async ({ page }) => {
+    await open(page);
+    await painted(page);
+    expect(await colour(page, 'article p')).toBe('rgb(238, 238, 238)');
+  });
+
+  test('white and black apply to messages, the input box and the header', async ({ page }) => {
+    await open(page, { text: 'black', zen: false });
+    await painted(page);
+    for (const sel of ['article p', BUBBLE, 'textarea', 'header span']) expect(await colour(page, sel)).toBe(BLACK);
+    await page.evaluate(() => window.__glass.setText('white'));
+    for (const sel of ['article p', BUBBLE, 'textarea', 'header span']) expect(await colour(page, sel)).toBe(WHITE);
+    await page.evaluate(() => window.__glass.setText('default'));
+    expect(await colour(page, 'article p')).toBe('rgb(238, 238, 238)');
+  });
+
+  test('outline is white text with a dark edge', async ({ page }) => {
+    await open(page, { text: 'outline' });
+    await painted(page);
+    expect(await colour(page, 'article p')).toBe(WHITE);
+    expect(await shadow(page, 'article p')).toContain('rgb(0, 0, 0)');
+    await page.evaluate(() => window.__glass.setText('white'));
+    expect(await shadow(page, 'article p')).toBe('none');
+  });
+
+  test('coloured code is left alone', async ({ page }) => {
+    await open(page, { text: 'black' });
+    await painted(page);
+    await page.evaluate(() => {
+      document.querySelector('pre').innerHTML = '<span id="token" style="color: rgb(255, 120, 0)">print</span>';
+    });
+    expect(await colour(page, '#token')).toBe('rgb(255, 120, 0)');
+  });
+
+  test('the open sidebar follows the chosen colour', async ({ page }) => {
+    await open(page, { text: 'black' });
+    await painted(page);
+    await page.evaluate(() => window.__glass.toggleSidebar());
+    await page.waitForSelector('#browser-sidebar-popover a');
+    expect(await colour(page, '#browser-sidebar-popover a')).toBe(BLACK);
+  });
+});

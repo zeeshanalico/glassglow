@@ -64,18 +64,19 @@ build is signed afresh; macOS will simply ask again.
 
 ## Using it
 
-The four buttons at the top right of the window:
+The five buttons at the top right of the window:
 
 | Button | What it does | Shortcut |
 | --- | --- | --- |
 | Sidebar | Shows or hides ChatGPT's sidebar | Cmd+Shift+S |
 | Half circle | Background opacity and blur sliders | – |
+| Aa | Text colour: ChatGPT's own, white, black, or white with a dark outline (each click moves to the next) | – |
 | Leaf | Zen mode on or off | Ctrl+Cmd+Z |
-| Record | Starts recording; press again to stop and add the text to the chat | Ctrl+Option+R |
+| Record | Starts recording; press again to stop and add the text to the chat. While it is transcribing, pressing it cancels | Ctrl+Option+R |
 
 Everything is also in the menu bar:
 
-- **View** – Background Opacity, Blur, Glass Style, sidebar, Zen Mode, New Chat
+- **View** – Background Opacity, Blur, Glass Style, sidebar, Text Colour, Zen Mode, New Chat
   (Cmd+N), Reload, text size (Cmd+plus, Cmd+minus, Cmd+0)
 - **Listen** – Start Recording, Discard Recording, and three switches:
   - *Record Automatically When Sound Plays*
@@ -85,6 +86,13 @@ Everything is also in the menu bar:
 A recording stops on its own after 3 seconds of silence, when you start
 speaking (if that switch is on), after 10 minutes, or when you press the record
 button. If nothing audible plays for 12 seconds it stops and says so.
+
+No single text colour is readable over every background. **White with Dark
+Outline** comes closest, because the dark edge separates the letters from
+whatever is behind the window; raising Blur or Background Opacity helps too.
+
+With *Record Automatically* on, sound made by ChatGPT itself (read aloud, voice)
+does not start a recording.
 
 Signed out, zen mode leaves ChatGPT's top bar visible so the **Log in** button
 can be reached.
@@ -103,7 +111,7 @@ cd tests && npm test
 ```
 
 They check the clear backgrounds, message bubbles, input box, opacity slider,
-zen mode and the sidebar toggle in signed-in, signed-out and wide layouts. The
+zen mode, text colour and the sidebar toggle in signed-in, signed-out and wide layouts. The
 native parts (title-bar buttons, blur, recording) are not covered by them.
 
 ## Troubleshooting

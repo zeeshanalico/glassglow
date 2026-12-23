@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 
-function glassSource({ alpha = 0, zen = true, hideSidebar = true, topInset = 0 } = {}) {
+function glassSource({ alpha = 0, zen = true, hideSidebar = true, topInset = 0, text = 'default' } = {}) {
   const swift = fs.readFileSync(path.join(__dirname, '..', 'Sources', 'Glass.swift'), 'utf8');
   const start = swift.indexOf('#"""') + 4;
   const end = swift.lastIndexOf('"""#');
@@ -14,7 +14,8 @@ function glassSource({ alpha = 0, zen = true, hideSidebar = true, topInset = 0 }
     .replace('__ALPHA__', String(alpha))
     .replace('__ZEN__', String(zen))
     .replace('__HIDESB__', String(hideSidebar))
-    .replace('__TOP__', String(topInset));
+    .replace('__TOP__', String(topInset))
+    .replace('__TEXT__', text);
 }
 
 const BASE_CSS = `

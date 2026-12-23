@@ -49,6 +49,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     let listener = Listener()
     var ranListenTests = false
     var sidebarOpen = false
+    var textButton: NSButton!
+    var textItems: [NSMenuItem] = []
+    let textModes = ["default", "white", "black", "outline"]
+    let textModeNames = ["ChatGPT's Own Colours", "White", "Black", "White with Dark Outline"]
+    /// Which colour the page's text is forced to (an index into textModes).
+    var textMode: Int {
+        get { min(max(defaults.integer(forKey: "textMode"), 0), 3) }
+        set { defaults.set(newValue, forKey: "textMode") }
+    }
     var onChatGPT = true // false while the main view shows another site (a sign-in page)
     var menuSliders: [Selector: NSSlider] = [:]
     var headerKept = false // signed out: the page's header (with Log in) stays visible
@@ -214,13 +223,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let lookButton = titleButton("circle.lefthalf.filled", "Background opacity and blur", #selector(showLookControls(_:)))
         zenButton = titleButton("leaf", "Zen mode (Ctrl+Cmd+Z)", #selector(toggleZen))
         recordButton = titleButton("record.circle", "Record the Mac's sound and add it to the chat (Ctrl+Option+R)", #selector(toggleListening))
-        let stack = NSStackView(views: [spinner, sidebarButton, lookButton, zenButton, recordButton])
+        textButton = titleButton("textformat", "Text colour", #selector(cycleTextMode))
+        let stack = NSStackView(views: [spinner, sidebarButton, lookButton, textButton, zenButton, recordButton])
         stack.orientation = .horizontal
         stack.spacing = 4
         stack.alignment = .centerY
         stack.translatesAutoresizingMaskIntoConstraints = false
         // A title-bar accessory needs a fixed-size view to lay out in.
-        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 150, height: 28))
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 178, height: 28))
         holder.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -10),
@@ -236,13 +246,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(statusLabel)
+        // Kept in front of the page, which runs up under the title bar in zen mode.
+        root.addSubview(statusLabel, positioned: .above, relativeTo: nil)
+        statusLabel.wantsLayer = true
+        statusLabel.layer?.zPosition = 10
         NSLayoutConstraint.activate([
             statusLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             statusLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 7),
             // Long messages are cut short instead of running under the buttons.
             statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 76),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -124),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -152),
         ])
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -265,6 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             .replacingOccurrences(of: "__ZEN__", with: zen ? "true" : "false")
             .replacingOccurrences(of: "__HIDESB__", with: sidebarHidden ? "true" : "false")
             .replacingOccurrences(of: "__TOP__", with: String(Int(topInset)))
+            .replacingOccurrences(of: "__TEXT__", with: textModes[textMode])
         controller.addUserScript(
             WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
@@ -289,11 +303,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         button.contentTintColor = tint
     }
 
+    /// The title-bar button steps through the choices; the View menu picks one directly.
+    @objc func cycleTextMode() { setTextMode((textMode + 1) % textModes.count) }
+    @objc func chooseTextMode(_ sender: NSMenuItem) { setTextMode(sender.tag) }
+    func setTextMode(_ mode: Int) {
+        textMode = mode
+        webView.evaluateJavaScript("window.__glass && window.__glass.setText('\(textModes[textMode])')")
+        installGlassScript(into: webView.configuration.userContentController)
+        refreshButtons()
+        // Say which one is on, since the change itself can be subtle.
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.stringValue = "Text: " + textModeNames[textMode]
+        let shown = statusLabel.stringValue
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            if self?.statusLabel.stringValue == shown { self?.statusLabel.stringValue = "" }
+        }
+    }
+
     func refreshButtons() {
+        let mode = textMode
+        textButton.toolTip = "Text colour: " + textModeNames[mode] + " (click to change)"
+        textButton.contentTintColor = [NSColor.secondaryLabelColor, .white, .black, .controlAccentColor][mode]
+        for item in textItems { item.state = item.tag == mode ? .on : .off }
         setSymbol(zenButton, zen ? "leaf.fill" : "leaf", tint: zen ? .controlAccentColor : .secondaryLabelColor)
         let recording = listener.state == .recording
-        recordButton.isEnabled = listener.state != .processing
-        setSymbol(recordButton, recording ? "stop.circle.fill" : "record.circle",
+        let processing = listener.state == .processing
+        setSymbol(recordButton, recording ? "stop.circle.fill" : processing ? "xmark.circle" : "record.circle",
                   tint: recording ? .systemRed : .secondaryLabelColor)
     }
 
@@ -446,6 +481,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         view.addItem(.separator())
         sidebarItem = view.addItem(withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
         sidebarItem.keyEquivalentModifierMask = [.command, .shift]
+        let textMenu = NSMenu()
+        for (index, name) in textModeNames.enumerated() {
+            let item = textMenu.addItem(withTitle: name, action: #selector(chooseTextMode(_:)), keyEquivalent: "")
+            item.tag = index
+            textItems.append(item)
+        }
+        let textParent = view.addItem(withTitle: "Text Colour", action: nil, keyEquivalent: "")
+        textParent.submenu = textMenu
         zenItem = view.addItem(withTitle: "Zen Mode", action: #selector(toggleZen), keyEquivalent: "z")
         zenItem.keyEquivalentModifierMask = [.command, .control]
         zenItem.state = zen ? .on : .off
@@ -519,10 +562,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard let self = self else { return }
             self.statusLabel.stringValue = recording ? "● " + text : text
             self.statusLabel.textColor = recording ? .systemRed : .secondaryLabelColor
-            self.listenItem.title = self.listener.state == .recording ? "Stop and Add to Chat" : "Start Recording"
+            self.listenItem.title = self.listener.state == .recording ? "Stop and Add to Chat"
+                : self.listener.state == .processing ? "Cancel Transcription" : "Start Recording"
             self.refreshButtons()
         }
         listener.onResult = { [weak self] text in self?.addToChat(text) }
+        listener.isOwnSoundPlaying = { [weak self] in
+            // WebKit's own flag for "this page is making sound".
+            guard let web = self?.webView, web.responds(to: Selector(("_isPlayingAudio"))) else { return false }
+            return (web.value(forKey: "_isPlayingAudio") as? Bool) ?? false
+        }
         refreshListenMenu()
         if autoListen, !listener.setAutoListen(true) { autoListen = false }
     }

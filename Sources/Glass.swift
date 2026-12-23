@@ -10,7 +10,7 @@ let glassScript = #"""
   if (window.__glass) return;
   // Only ChatGPT itself is restyled; sign-in pages and other sites are left alone.
   if (!/(^|\.)chatgpt\.com$/.test(location.hostname)) return;
-  const G = (window.__glass = { alpha: __ALPHA__, zen: __ZEN__, hideSidebar: __HIDESB__, topInset: __TOP__ });
+  const G = (window.__glass = { alpha: __ALPHA__, zen: __ZEN__, hideSidebar: __HIDESB__, topInset: __TOP__, text: '__TEXT__' });
 
   const ELEVATED =
     '[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],[popover],' +
@@ -39,6 +39,25 @@ let glassScript = #"""
   const treated = new Set();
   const style = document.createElement('style');
 
+  // One text colour for the page, the input box and the sidebar. Coloured code
+  // and pop-up menus (which keep their own tint) are left as the page made them.
+  function textRule() {
+    const colour = { white: '#fff', black: '#000', outline: '#fff' }[G.text];
+    if (!colour) return '';
+    const spots = ['main', 'header', 'form', '#thread-bottom-container', '[data-glass-fine]'].concat(SIDEBAR.split(', '));
+    const all = spots.map((s) => s + ',' + s + ' *:not(pre *):not(code *)').join(',');
+    const holders = spots.map((s) => s + ' ::placeholder').join(',');
+    let rule = all + '{color:' + colour + ' !important;-webkit-text-fill-color:' + colour + ' !important}' +
+      holders + '{color:' + colour + ' !important;-webkit-text-fill-color:' + colour + ' !important;opacity:.6}';
+    if (G.text === 'outline') {
+      // A dark edge keeps white text readable over light and busy backgrounds.
+      const edge = '0 0 2px #000,0 0 2px #000,0 0 3px rgba(0,0,0,.9),0 1px 4px rgba(0,0,0,.8)';
+      rule += spots.join(',') + '{text-shadow:' + edge + ' !important}' +
+        spots.map((s) => s + ' svg').join(',') + '{filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)}';
+    }
+    return rule;
+  }
+
   function writeStyle() {
     const a = Math.max(0, Math.min(100, G.alpha));
     // A header holding the Log in button stays, or there is no way to sign in.
@@ -48,6 +67,7 @@ let glassScript = #"""
       Math.max(8, a) + '%;--glass-e:' + Math.max(35, a) + '%}' +
       'html{background:transparent !important}' +
       '[data-glass-pseudo]::before,[data-glass-pseudo]::after{background:transparent !important}' +
+      textRule() +
       (G.zen
         // Zen: the page's own header is gone, and when the page runs up under
         // the window's title bar, text fades out before it reaches the buttons.
@@ -385,6 +405,7 @@ let glassScript = #"""
   G.rescan = () => { revalidate(); scan(); markHeaders(); markFinePrint(); };
   G.setAlpha = (v) => { G.alpha = v; writeStyle(); };
   G.setZen = (v) => { G.zen = !!v; writeStyle(); };
+  G.setText = (v) => { G.text = String(v); writeStyle(); };
   // Height of the window's title bar over the page, in page pixels (0 = none).
   G.setTopInset = (px) => { G.topInset = Math.max(0, +px || 0); writeStyle(); };
   // Opens the sidebar if it is closed and closes it if it is open, going by

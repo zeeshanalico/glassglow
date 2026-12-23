@@ -145,11 +145,14 @@ final class MicMonitor {
     private var loudBuffers = 0
     private var startedAt = Date()
     var onVoice: (() -> Void)?
+    /// Called when the microphone can't be used, so the caller can say so.
+    var onUnavailable: (() -> Void)?
 
     func start() {
         wanted = true
         AVCaptureDevice.requestAccess(for: .audio) { granted in
             DispatchQueue.main.async {
+                if !granted, self.wanted { self.onUnavailable?() }
                 guard granted, self.wanted, !self.running else { return }
                 let input = self.engine.inputNode
                 let format = input.outputFormat(forBus: 0)
@@ -161,7 +164,10 @@ final class MicMonitor {
                     let level = rmsLevel(buffer)
                     DispatchQueue.main.async { self.handle(level) }
                 }
-                do { try self.engine.start(); self.running = true } catch { input.removeTap(onBus: 0) }
+                do { try self.engine.start(); self.running = true } catch {
+                    input.removeTap(onBus: 0)
+                    self.onUnavailable?()
+                }
             }
         }
     }
@@ -193,7 +199,8 @@ final class MicMonitor {
 enum Recognizer {
     /// Speech to text with macOS's on-device transcriber. Nothing leaves the
     /// Mac, and it does not depend on Siri or Dictation being switched on.
-    static func transcribe(_ url: URL, done: @escaping (String?, String?) -> Void) {
+    @discardableResult
+    static func transcribe(_ url: URL, done: @escaping (String?, String?) -> Void) -> Task<Void, Never> {
         Task {
             var text: String?
             var problem: String?
@@ -222,6 +229,7 @@ enum Recognizer {
                 problem = "Transcription failed: \(error.localizedDescription)"
             }
             let outcome = (text, problem)
+            if Task.isCancelled { return }
             await MainActor.run { done(outcome.0, outcome.1) }
         }
     }
@@ -263,10 +271,23 @@ final class Listener {
     private let maxSeconds: TimeInterval = 600
     private let noSoundSeconds: TimeInterval = 12
 
+    /// True while the app's own page is making sound (ChatGPT reading aloud),
+    /// which must not start an automatic recording of itself.
+    var isOwnSoundPlaying: (() -> Bool)?
+    private var micNote = ""
+    private var transcription: Task<Void, Never>?
+    private var processingID = 0
+    private var processingFile: URL?
+    private let transcribeLimit: TimeInterval = 180
+
     init() {
         mic.onVoice = { [weak self] in
             guard let self = self, self.state == .recording else { return }
             self.finish(reason: "you spoke")
+        }
+        mic.onUnavailable = { [weak self] in
+            // Shown next to the timer, so the switch is not silently useless.
+            self?.micNote = " · mic off, speaking won't stop it"
         }
     }
 
@@ -318,11 +339,19 @@ final class Listener {
         case .recording:
             finish(reason: "stopped")
         case .processing:
-            break
+            cancel() // the button is the way out of a stuck transcription
         }
     }
 
     func cancel() {
+        if state == .processing {
+            transcription?.cancel()
+            transcription = nil
+            processingID += 1 // a result that still arrives is ignored
+            if let url = processingFile { try? FileManager.default.removeItem(at: url) }
+            processingFile = nil
+            return rest(message: "Transcription cancelled", quietFirst: true)
+        }
         guard state == .recording else { return }
         defer { updateWatchdog() }
         mic.stop()
@@ -380,7 +409,10 @@ final class Listener {
             }
             if loud {
                 loudSince = loudSince ?? now
-                if now.timeIntervalSince(loudSince!) >= 0.25 { beginRecording(heard: true) }
+                if now.timeIntervalSince(loudSince!) >= 0.25 {
+                    if isOwnSoundPlaying?() == true { loudSince = nil; needQuietFirst = true; return }
+                    beginRecording(heard: true)
+                }
             } else {
                 loudSince = nil
             }
@@ -398,7 +430,7 @@ final class Listener {
             if !heardSound, elapsed >= noSoundSeconds { return finish(reason: "no sound") }
             if now.timeIntervalSince(lastTick) >= 0.5 {
                 lastTick = now
-                onStatus?(String(format: "Recording %d:%02d", Int(elapsed) / 60, Int(elapsed) % 60), true)
+                onStatus?(String(format: "Recording %d:%02d", Int(elapsed) / 60, Int(elapsed) % 60) + micNote, true)
             }
         default:
             break
@@ -431,6 +463,7 @@ final class Listener {
                 }
             }
         }
+        micNote = ""
         if stopOnVoice { mic.start() }
         onStatus?("Recording 0:00", true)
         updateWatchdog()
@@ -460,13 +493,25 @@ final class Listener {
                 message: heard ? "Too short to use" : "No sound heard. If something was playing, allow audio recording in System Settings",
                 quietFirst: true)
         }
-        onStatus?("Transcribing…", false)
+        onStatus?("Transcribing… (press record to cancel)", false)
+        processingID += 1
+        let id = processingID
+        processingFile = url
         let done: (String?, String?) -> Void = { text, problem in
+            guard id == self.processingID, self.state == .processing else { return }
+            self.transcription = nil
+            self.processingFile = nil
             _ = cleanUp()
             if let text = text { self.onResult?(text) }
             self.rest(message: text == nil ? (problem ?? "Nothing recognised") : "Transcribed", quietFirst: true)
         }
-        Recognizer.transcribe(url, done: done)
+        transcription = Recognizer.transcribe(url, done: done)
+        // A language-model download or the analysis itself can stall.
+        DispatchQueue.main.asyncAfter(deadline: .now() + transcribeLimit) {
+            guard id == self.processingID, self.state == .processing else { return }
+            self.cancel()
+            self.onStatus?("Transcription took too long and was stopped", false)
+        }
     }
 
     /// Back to waiting (auto) or fully off (manual), leaving a short message.
