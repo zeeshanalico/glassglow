@@ -15,8 +15,13 @@ let glassScript = #"""
   const ELEVATED =
     '[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],[popover],' +
     '[data-radix-popper-content-wrapper],[data-radix-menu-content]';
-  // The coloured bubble around the user's own messages.
-  const USER_MSG = '[data-message-author-role="user"], .user-message-bubble-color';
+  // The input box is the one thing that keeps a faint tint, so it can be found.
+  const COMPOSER = 'form, #thread-bottom-container, [data-testid*="composer"]';
+  const INTERACTIVE = 'button, a, [role="button"], [role="switch"], input, select, label';
+  // Inside the conversation itself (message bubbles, code blocks and the like).
+  function inThread(el) {
+    return !!el.closest('main') && !el.closest(COMPOSER) && !el.closest(INTERACTIVE);
+  }
   const SKIP = new Set(['IMG', 'VIDEO', 'CANVAS', 'IFRAME', 'PICTURE', 'SVG']);
   const BLUR = 'blur(24px) saturate(1.5)';
 
@@ -75,16 +80,14 @@ let glassScript = #"""
       const cs = getComputedStyle(el);
       blur = cs.pointerEvents !== 'none' && el.offsetHeight < innerHeight * 0.6 &&
         (cs.position === 'sticky' || cs.position === 'fixed');
-    } else if (!isBody && el.closest(USER_MSG)) {
-      value = mix(bg, '--glass-a'); // message bubbles follow the base opacity: clear by default
     } else if (elevatedRoot) {
       value = mix(bg, '--glass-e');
       blur = true;
     } else if (!isBody && el.offsetHeight >= innerHeight * 0.6) {
       value = mix(bg, '--glass-p'); // tall panel, such as the sidebar
     } else {
-      // Body gets the base tint; cards (input box, bubbles, code) stay faintly visible.
-      value = mix(bg, isBody ? '--glass-a' : '--glass-c');
+      // Everything follows the base opacity (clear by default) except the input box.
+      value = mix(bg, !isBody && el.closest(COMPOSER) ? '--glass-c' : '--glass-a');
     }
     el.style.setProperty('background-color', value, 'important');
     if (blur) {
@@ -111,8 +114,7 @@ let glassScript = #"""
   function treat(el) {
     if (!(el instanceof HTMLElement) || treated.has(el)) return;
     if (SKIP.has(el.tagName.toUpperCase())) return;
-    const inUserMessage = el !== document.body && !!el.closest(USER_MSG);
-    if (inUserMessage) {
+    if (el !== document.body && inThread(el)) {
       // Bubbles can be tiny ("hi"), so the usual size floor does not apply.
       if (el.offsetWidth < 20 || el.offsetHeight < 16) return;
     } else if (el !== document.body) {
