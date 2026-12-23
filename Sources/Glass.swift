@@ -64,9 +64,11 @@ let glassScript = #"""
     const HEADER = 'body header:not(article header):not([data-glass-keep])';
     style.textContent =
       ':root{--glass-a:' + a + '%;--glass-p:' + a / 2 + '%;--glass-c:' +
-      Math.max(8, a) + '%;--glass-e:' + Math.max(35, a) + '%}' +
+      '12%;--glass-e:35%}' + // panels keep their own light tint whatever the slider says
       'html{background:transparent !important}' +
       '[data-glass-pseudo]::before,[data-glass-pseudo]::after{background:transparent !important}' +
+      // The open sidebar lies over the conversation; blur what is under it.
+      SIDEBAR + '{-webkit-backdrop-filter:blur(22px) saturate(1.3) !important;backdrop-filter:blur(22px) saturate(1.3) !important}' +
       textRule() +
       (G.zen
         // Zen: the page's own header is gone, and when the page runs up under
@@ -333,6 +335,43 @@ let glassScript = #"""
     try { webkit.messageHandlers.glass.postMessage({ sidebar: px, open: open, header: keep }); } catch (e) {}
   }
 
+  // Panels (sidebar, input box, menus and dialogs) get a fixed light blur of
+  // their own, drawn by the app behind the page. This tells it where they are.
+  let lastPanels = '';
+  function reportPanels() {
+    const found = [];
+    const add = (el) => {
+      if (!el || found.length >= 8) return;
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity < 0.5) return;
+      const r = el.getBoundingClientRect();
+      const x = Math.max(0, r.left), y = Math.max(0, r.top);
+      const w = Math.min(innerWidth, r.right) - x, h = Math.min(innerHeight, r.bottom) - y;
+      if (w < 40 || h < 24) return;
+      found.push([Math.round(x), Math.round(y), Math.round(w), Math.round(h), Math.round(parseFloat(cs.borderTopLeftRadius) || 0)]);
+    };
+    const sb = sidebarOpen() ? findSidebar() : null;
+    add(sb);
+    // The input box is whichever tinted element inside the form is largest
+    // (the form itself is often just an unrounded wrapper).
+    let box = null, area = 0;
+    for (const el of document.querySelectorAll('form[data-glass], form [data-glass]')) {
+      const size = el.offsetWidth * el.offsetHeight;
+      if (size > area) { box = el; area = size; }
+    }
+    add(box);
+    for (const el of document.querySelectorAll(ELEVATED)) {
+      if (sb && (sb === el || sb.contains(el) || el.contains(sb))) continue;
+      if (el.parentElement && el.parentElement.closest(ELEVATED)) continue;
+      if (!el.hasAttribute('data-glass') && !el.querySelector('[data-glass]')) continue;
+      add(el.hasAttribute('data-glass') ? el : el.querySelector('[data-glass]'));
+    }
+    const text = JSON.stringify(found);
+    if (text === lastPanels) return;
+    lastPanels = text;
+    try { webkit.messageHandlers.glass.postMessage({ panels: found }); } catch (e) {}
+  }
+
   // Signed out, the page's header is the way to sign in, so zen leaves it alone.
   function markHeaders() {
     for (const h of document.querySelectorAll('body header')) {
@@ -395,6 +434,7 @@ let glassScript = #"""
       }
     }, 3000);
     setInterval(reportSidebar, 400);
+    setInterval(() => { try { reportPanels(); } catch (e) { G.lastError = 'panels: ' + e; } }, 150);
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       setTimeout(() => { revalidate(); scan(); }, 200);
     });

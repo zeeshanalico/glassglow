@@ -35,7 +35,7 @@ test.describe('glass', () => {
   test('the input box keeps only a faint tint and loses its gradient', async ({ page }) => {
     await open(page);
     await painted(page);
-    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.08, 2);
+    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.12, 2);
     expect(await page.evaluate(() => getComputedStyle(document.querySelector('form')).backgroundImage)).toBe('none');
   });
 
@@ -44,7 +44,7 @@ test.describe('glass', () => {
     await painted(page);
     await page.hover('form');
     await page.evaluate(() => window.__glass.rescan());
-    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.08, 2);
+    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.12, 2);
   });
 
   test('the solid strip behind the input box is removed', async ({ page }) => {
@@ -78,7 +78,8 @@ test.describe('glass', () => {
     await page.evaluate(() => window.__glass.setAlpha(60));
     expect(await backgroundAlpha(page, 'body')).toBeCloseTo(0.6, 2);
     expect(await backgroundAlpha(page, BUBBLE)).toBeCloseTo(0.6, 2);
-    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.6, 2);
+    // The input box is a panel: it keeps its own light tint whatever the slider says.
+    expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.12, 2);
     await page.evaluate(() => window.__glass.setAlpha(0));
     expect(await backgroundAlpha(page, 'body')).toBe(0);
   });
@@ -159,7 +160,7 @@ test.describe('sidebar', () => {
     await page.evaluate(() => window.__glass.toggleSidebar());
     await page.waitForFunction(() => document.querySelector('#browser-sidebar-popover[data-glass]') &&
       document.querySelector('.backdrop[data-glass-dim]'));
-    expect(await backgroundAlpha(page, popover)).toBeCloseTo(0.08, 2);
+    expect(await backgroundAlpha(page, popover)).toBeCloseTo(0.12, 2);
     expect(await backgroundAlpha(page, '.backdrop')).toBe(0);
   });
 
@@ -254,5 +255,35 @@ test.describe('text colour', () => {
     await page.evaluate(() => window.__glass.toggleSidebar());
     await page.waitForSelector('#browser-sidebar-popover a');
     expect(await colour(page, '#browser-sidebar-popover a')).toBe(BLACK);
+  });
+});
+
+test.describe('panels', () => {
+  const panels = async (page) => (await sent(page)).filter((m) => m.panels).at(-1)?.panels;
+
+  test('the input box is reported so the app can blur behind it', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    const box = await page.locator('form').boundingBox();
+    await expect.poll(() => panels(page)).toEqual([[Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height), 24]]);
+  });
+
+  test('the open sidebar is reported, and dropped again when it closes', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await page.evaluate(() => window.__glass.toggleSidebar());
+    await expect.poll(async () => (await panels(page))?.[0]).toEqual([0, 0, 260, Math.round(720 * 0.9), 0]);
+    await page.evaluate(() => window.__glass.toggleSidebar());
+    await expect.poll(async () => (await panels(page))?.length).toBe(1);
+  });
+
+  test('the sidebar keeps its tint when the main opacity changes', async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await page.evaluate(() => window.__glass.toggleSidebar());
+    await page.waitForFunction(() => document.querySelector('#browser-sidebar-popover[data-glass]'));
+    await page.evaluate(() => window.__glass.setAlpha(70));
+    expect(await backgroundAlpha(page, '#browser-sidebar-popover')).toBeCloseTo(0.12, 2);
+    expect(await backgroundAlpha(page, 'body')).toBeCloseTo(0.7, 2);
   });
 });

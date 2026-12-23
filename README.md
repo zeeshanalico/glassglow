@@ -96,6 +96,10 @@ A recording stops on its own after 3 seconds of silence, when you start
 speaking (if that switch is on), after 10 minutes, or when you press the record
 button. If nothing audible plays for 12 seconds it stops and says so.
 
+The Background Opacity and Blur sliders shape the main chat area only. The
+sidebar, the input box, menus and dialogs keep a fixed light blur of their own,
+so they stay readable even with the main area fully clear.
+
 No single text colour is readable over every background. **White with Dark
 Outline** comes closest, because the dark edge separates the letters from
 whatever is behind the window; raising Blur or Background Opacity helps too.

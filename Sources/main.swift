@@ -61,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     let listener = Listener()
     var ranListenTests = false
     var sidebarOpen = false
+    var panelHost: NSView!
+    var panelViews: [NSVisualEffectView] = []
+    var lastPanels: [[Double]] = []
+    var maskCache: [CGFloat: NSImage] = [:]
     var textButton: NSButton!
     var textItems: [NSMenuItem] = []
     let textModes = ["default", "white", "black", "outline"]
@@ -218,6 +222,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             webView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         // In zen mode the page fills the whole window, under the title bar.
+        panelHost = NSView(frame: root.bounds)
+        panelHost.autoresizingMask = [.width, .height]
+        root.addSubview(panelHost, positioned: .below, relativeTo: webView)
         topNormal = webView.topAnchor.constraint(equalTo: guide.topAnchor)
         topZen = webView.topAnchor.constraint(equalTo: root.topAnchor)
         applyZenLayout()
@@ -426,7 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if let view = view {
             view.frame = root.bounds
             view.autoresizingMask = [.width, .height]
-            root.addSubview(view, positioned: .below, relativeTo: webView)
+            root.addSubview(view, positioned: .below, relativeTo: panelHost)
             backdrop = view
         }
         let radius = glassStyle == 3 ? Int(blurRadius) : 0
@@ -445,9 +452,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         leading.constant = -(sidebarWidth * webView.pageZoom).rounded()
     }
 
+    // MARK: Panels
+
+    /// Draws a light, fixed blur behind each panel the page reports (sidebar,
+    /// input box, menus), independent of the sliders that shape the main area.
+    /// Rectangles are [x, y, width, height, corner radius] in page pixels.
+    func showPanels(_ rects: [[Double]]) {
+        let zoom = webView.pageZoom
+        let frame = webView.frame
+        while panelViews.count < rects.count {
+            let view = NSVisualEffectView()
+            view.material = .hudWindow
+            view.blendingMode = .behindWindow
+            view.state = .active
+            view.alphaValue = 0.35 // a light touch: enough blur to read over, little tint
+            panelHost.addSubview(view)
+            panelViews.append(view)
+        }
+        for (index, view) in panelViews.enumerated() {
+            guard index < rects.count, rects[index].count >= 5 else { view.isHidden = true; continue }
+            let r = rects[index].map { CGFloat($0) * zoom }
+            view.frame = NSRect(x: frame.minX + r[0], y: frame.maxY - r[1] - r[3], width: r[2], height: r[3])
+            view.maskImage = roundedMask(min(r[4], r[2] / 2, r[3] / 2).rounded())
+            view.isHidden = false
+        }
+    }
+
+    func roundedMask(_ radius: CGFloat) -> NSImage? {
+        guard radius >= 1 else { return nil }
+        if let made = maskCache[radius] { return made }
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        maskCache[radius] = image
+        return image
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.webView === webView, message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
-              let px = body["sidebar"] as? Double else { return }
+        guard message.webView === webView, message.frameInfo.isMainFrame, let body = message.body as? [String: Any]
+        else { return }
+        if let panels = body["panels"] as? [[Any]] {
+            lastPanels = panels.map { $0.compactMap { ($0 as? NSNumber)?.doubleValue } }
+            return showPanels(lastPanels)
+        }
+        guard let px = body["sidebar"] as? Double else { return }
         sidebarWidth = CGFloat(max(0, min(px, 420)))
         applySidebar()
         let open = body["open"] as? Bool ?? sidebarOpen
@@ -964,6 +1017,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             applyZenLayout()
         }
         if !glassy {
+            lastPanels = []
+            showPanels([])
             sidebarWidth = 0
             applySidebar()
         }
