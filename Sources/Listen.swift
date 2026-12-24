@@ -278,6 +278,7 @@ final class LiveTranscriber {
     private var converter: AVAudioConverter?
     private var target: AVAudioFormat?
     private var pending: [AVAudioPCMBuffer] = []
+    private var pendingFrames = 0
     private var ready = false
     private var failed = false
     private var analyzer: SpeechAnalyzer?
@@ -336,11 +337,11 @@ final class LiveTranscriber {
                     self.ready = true
                     dlog("live ready, queued buffers:", self.pending.count)
                     for buffer in self.pending { self.send(buffer) }
-                    self.pending = []
+                    self.pending = []; self.pendingFrames = 0
                 }
             } catch {
                 dlog("live transcription unavailable:", error)
-                self.queue.async { self.failed = true; self.pending = [] }
+                self.queue.async { self.failed = true; self.pending = []; self.pendingFrames = 0 }
             }
         }
     }
@@ -348,7 +349,15 @@ final class LiveTranscriber {
     /// Call on `queue` with each chunk of audio.
     func feed(_ buffer: AVAudioPCMBuffer) {
         if failed { return }
-        if ready { send(buffer) } else { pending.append(buffer) }
+        if ready { send(buffer); return }
+        // While the speech model is still getting ready (its first use can mean
+        // a download) only the last minute is kept, not the whole recording.
+        pending.append(buffer)
+        pendingFrames += Int(buffer.frameLength)
+        let limit = Int(buffer.format.sampleRate * 60)
+        while pendingFrames > limit, pending.count > 1 {
+            pendingFrames -= Int(pending.removeFirst().frameLength)
+        }
     }
 
     private func send(_ buffer: AVAudioPCMBuffer) {
@@ -443,6 +452,7 @@ final class Listener {
     var isOwnSoundPlaying: (() -> Bool)?
     private var micNote = ""
     private var starting = false
+    private var startCalledOff = false
     /// The transcriber settling the end of a recording, so it can still be cancelled.
     private var finishing: LiveTranscriber?
     /// Automatic recording could not be switched on.
@@ -578,14 +588,20 @@ final class Listener {
             if tapOn && tap.isRunning { return beginRecording(heard: false) }
             // Setting up the tap takes a few seconds, and must not freeze the
             // window or claim to be recording before it is.
-            guard !starting else { return }
+            // A second press while it is still starting calls the start off.
+            if starting {
+                startCalledOff = true
+                onStatus?("", false)
+                return
+            }
             starting = true
+            startCalledOff = false
             onStatus?("Starting…", false)
             let pressed = Date()
             startTapAsync { ok in
                 self.starting = false
                 dlog("tap ready after", Date().timeIntervalSince(pressed), "s")
-                guard ok, self.state == .idle || self.state == .armed else { return }
+                guard ok, !self.startCalledOff, self.state == .idle || self.state == .armed else { return }
                 self.beginRecording(heard: false)
             }
         case .recording:

@@ -161,7 +161,10 @@ const GOOGLE = `<!doctype html><html><head><style>
   .box { border-radius: 28px; background: rgb(48, 49, 52); padding: 12px; }
   .grid { display: flex; flex-wrap: wrap; }
   .text { flex: 1 0 100%; } textarea { width: 100%; background: transparent; color: inherit; border: 0; }
-  .loader { width: 57px; height: 46px; background: rgb(34, 36, 42); border-radius: 4px; }
+  .ring { position: relative; width: 61px; height: 50px; overflow: hidden; }
+  .glow { position: absolute; inset: -40px; background-image: conic-gradient(red, blue, red); }
+  .tabs { height: 40px; }
+  .loader { position: relative; width: 57px; height: 46px; background: rgb(34, 36, 42); border-radius: 4px; }
   .loader i { display: inline-block; width: 4px; height: 4px; border-radius: 3px; background: rgb(232, 234, 242); margin: 20px 2px; }
   .fresh { position: relative; width: 90px; height: 40px; margin-left: auto; margin-right: 16px; }
   .fresh .layer { position: absolute; inset: 0; background: rgb(43, 45, 49); border-radius: 24px; }
@@ -172,12 +175,13 @@ const GOOGLE = `<!doctype html><html><head><style>
 </style></head><body>
   <header><div role="navigation"><a href="/search?udm=2">Images</a></div>
     <a role="button" aria-label="AI Mode history" href="#">h</a><a aria-label="Google Account: Test" href="#">T</a></header>
+  <div class="tabs" role="navigation"><div role="list"><div role="listitem"><a href="/search?q=x">All</a></div><div role="listitem"><a href="/search?udm=2">Images</a></div></div></div>
   <div role="main">
     <div><h2 style="position:absolute;clip:rect(0 0 0 0)">You said:</h2><div class="said" id="said">hi</div></div>
     <p>Hello there. <span class="chipwrap"><span><a href="https://example.com/" aria-label="Example"></a><button aria-label="Example (+5) - Related results">Example +5</button></span></span></p>
     <div class="icons"><button aria-label="Copy text">c</button><button aria-label="Good response">g</button></div>
     <div class="fresh"><div class="layer"></div><span>just sent</span></div>
-    <div class="loader"><i></i><i></i><i></i></div>
+    <div class="ring"><div class="glow"></div><div class="loader"><i></i><i></i><i></i></div></div>
     <div class="icons2"><div><button aria-label="Share">s</button><div role="button" aria-label="More options for response: hi">m</div></div><div role="button" aria-label="6 sites">+3</div></div>
     <div class="cards"><ul><li><a href="https://example.com/a" aria-label="A result">A result</a><button aria-label="About this result">i</button></li></ul>
       <div role="button" aria-label="Show all related results">Show all</div></div>

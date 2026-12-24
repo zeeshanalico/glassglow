@@ -12,6 +12,9 @@ let glassScript = #"""
   const SITE = /(^|\.)chatgpt\.com$/.test(location.hostname) ? 'chatgpt'
     : /^(www\.)?google\.com$/.test(location.hostname) && !location.pathname.startsWith('/sorry') ? 'google' : '';
   if (!SITE) return;
+  // On Google, zen belongs to AI Mode alone; an ordinary results page keeps
+  // its search box and tabs.
+  const zenHere = () => SITE !== 'google' || /[?&]udm=50(&|$)/.test(location.search);
   const G = (window.__glass = { site: SITE, alpha: __ALPHA__, zen: __ZEN__, hideSidebar: __HIDESB__, topInset: __TOP__, text: '__TEXT__' });
 
   const ELEVATED =
@@ -80,17 +83,36 @@ let glassScript = #"""
   // has been recognised, the stylesheet clears every later one the instant it
   // appears. Remembered between launches.
   const BUBBLE_KEY = 'glassglow-bubble-classes';
+  const BUBBLE_DAYS = 14;
+  // Only plain class selectors are accepted back from storage (the page's own
+  // scripts can write there too), and only for two weeks: Google renames its
+  // classes, and a stale name must not outlive what it once meant.
+  const CLASS_SELECTOR = /^(\.(?:[-\w]|\\[^\s{}])+){1,8}$/;
   let bubbleClasses = [];
-  try { bubbleClasses = (JSON.parse(localStorage.getItem(BUBBLE_KEY)) || []).filter((c) => typeof c === 'string').slice(0, 24); } catch (e) {}
+  function loadBubbles() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(BUBBLE_KEY));
+      if (!saved || Array.isArray(saved) || !Array.isArray(saved.list)) return [];
+      if (!(Date.now() - saved.at < BUBBLE_DAYS * 864e5)) return [];
+      return saved.list.filter((c) => typeof c === 'string' && c.length < 200 && CLASS_SELECTOR.test(c)).slice(-24);
+    } catch (e) { return []; }
+  }
+  bubbleClasses = loadBubbles();
   function learnBubble(el) {
     const names = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean) : [];
     if (!names.length) return;
     const sel = names.map((n) => '.' + CSS.escape(n)).join('');
-    if (bubbleClasses.includes(sel)) return;
+    if (bubbleClasses.includes(sel) || !CLASS_SELECTOR.test(sel)) return;
+    // A name shared by many things on the page is not a bubble's own.
+    try {
+      const main = document.querySelector('[role="main"]');
+      if (main && main.querySelectorAll(sel).length > 40) return;
+    } catch (e) { return; }
     bubbleClasses = bubbleClasses.concat(sel).slice(-24);
-    try { localStorage.setItem(BUBBLE_KEY, JSON.stringify(bubbleClasses)); } catch (e) {}
+    try { localStorage.setItem(BUBBLE_KEY, JSON.stringify({ at: Date.now(), list: bubbleClasses })); } catch (e) {}
     writeStyle();
   }
+  G.learned = () => bubbleClasses.slice();
 
   function writeStyle() {
     const a = Math.max(0, Math.min(100, G.alpha));
@@ -98,7 +120,7 @@ let glassScript = #"""
     // (Headers inside articles and dialogs are content, not the page's top bar.)
     const HEADER = 'body header:not(article header):not([role="dialog"] header):not([data-glass-keep])';
     style.textContent =
-      ':root{--glass-a:' + a + '%;--glass-p:' + a / 2 + '%;--glass-c:' +
+      ':root{--glass-a:' + a + '%;--glass-p:' + a / 2 + '%;--glass-g:' + Math.max(30, a) + '%;--glass-c:' +
       '12%;--glass-e:35%}' + // panels keep their own light tint whatever the slider says
       'html{background:transparent !important}' +
       // A page that is still being put into its zen layout stays unseen, so
@@ -141,7 +163,7 @@ let glassScript = #"""
               Math.round(G.topInset * 0.7) + 'px,#000 ' + Math.round(G.topInset * 1.7) + 'px)}'
             : '')
         : '') +
-      (G.zen && SITE === 'google'
+      (G.zen && SITE === 'google' && zenHere()
         // Zen on Google's AI Mode: no top bar, tabs or account picture, no icon
         // rows; the input box is one plain strip along the bottom edge.
         ? 'header,#sfooter,[data-glass-fine],[data-glass-actions],[data-glass-zenhide]{display:none !important}' +
@@ -149,6 +171,8 @@ let glassScript = #"""
           // (the reply's icons, the sources, the bar's buttons); finding and
           // marking their rows follows a moment later and only closes the gaps.
           G_DROP + '{display:none !important}' +
+          // The row of search tabs (AI Mode, All, Images...) above the page.
+          '[role="navigation"]:not([aria-label]):not([role="main"] *):has([role="list"]){display:none !important}' +
           '[data-glass-gdock]{left:0 !important;right:0 !important;bottom:0 !important;top:auto !important;width:auto !important;' +
           'height:auto !important;min-height:0 !important;padding:0 !important;margin:0 !important;display:block !important}' +
           '[data-glass-gflat],[data-glass-ggrid]{margin:0 !important;width:100% !important;max-width:none !important;min-height:0 !important;' +
@@ -159,7 +183,7 @@ let glassScript = #"""
           // The answer scrolls underneath the strip; blurred, it does not
           // show through the words being typed.
           '[data-glass-gdock]{-webkit-backdrop-filter:blur(18px) saturate(1.3) !important;backdrop-filter:blur(18px) saturate(1.3) !important;' +
-          'background-color:color-mix(in srgb, #202124 30%, transparent) !important;z-index:1000 !important}' +
+          'background-color:color-mix(in srgb, #202124 var(--glass-g), transparent) !important;z-index:1000 !important}' +
           '[data-glass-gflat]{padding:0 !important}' +
           '[data-glass-ggrid]{display:flex !important;align-items:center !important;gap:4px !important;padding:6px 8px !important;box-sizing:border-box !important}' +
           '[data-glass-gcell="text"]{flex:1 1 auto !important;min-width:0 !important;margin:0 !important;padding:0 6px !important;' +
@@ -337,8 +361,13 @@ let glassScript = #"""
   // The same check over the whole page, in short slices so a long conversation
   // never holds the page up: a few milliseconds of work, then a pause.
   let sweeping = false;
-  function sweep() {
+  // What a sweep found clear is left alone for a minute; new elements are
+  // looked at as they arrive, so only a late change of colour waits that long.
+  let swept = new WeakMap();
+  function sweep(fresh) {
     if (sweeping || !document.body) return;
+    if (fresh) swept = new WeakMap();
+    const started = performance.now();
     sweeping = true;
     treat(document.body);
     const list = document.body.querySelectorAll('*');
@@ -348,7 +377,7 @@ let glassScript = #"""
       try {
         while (i < list.length) {
           const el = list[i++];
-          if (el.isConnected) treat(el);
+          if (el.isConnected && !treated.has(el) && !(started - swept.get(el) < 60000)) { swept.set(el, started); treat(el); }
           if (i % 25 === 0 && performance.now() - t0 > 5) break;
         }
       } catch (e) { G.lastError = 'sweep: ' + e; i = list.length; }
@@ -567,7 +596,7 @@ let glassScript = #"""
   // Zen for Google's AI Mode. Google's class names are scrambled and change, so
   // everything is found by role, label and layout instead.
   function compactGoogle() {
-    if (!G.zen) {
+    if (!G.zen || !zenHere()) {
       if (document.querySelector(G_MARKS.map((a) => '[' + a + ']').join(','))) undoGoogle();
       return;
     }
@@ -638,21 +667,27 @@ let glassScript = #"""
     // The dictate button nearest the text: the one sharing the smallest box with it.
     const near = (b) => { let n = 0; for (let p = t; p && !p.contains(b); p = p.parentElement) n++; return n; };
     const mic = [...scope.querySelectorAll('button, [role="button"]')]
-      .filter((b) => b.offsetWidth > 0 && /microphone|dictat|listening/i.test(label(b)))
+      // (One that arrived inside a cell this script had already hidden counts too.)
+      .filter((b) => (b.offsetWidth > 0 || b.closest('[data-glass-gcell],[data-glass-zenhide]')) && /microphone|dictat|listening/i.test(label(b)))
       .sort((a, b) => near(a) - near(b))[0];
     let grid = t.parentElement;
     if (mic) while (grid && grid !== scope && !grid.contains(mic)) grid = grid.parentElement;
     else grid = box;
     if (!grid) return;
+    // An earlier pass may have settled on another grid (before the microphone
+    // button existed); its marks would hide the wrong cells.
+    const old = document.querySelector('[data-glass-ggrid]');
+    if (old && old !== grid) G_BOX_MARKS.forEach((name) => clearMark(name));
+    const stops = (b) => /^stop/i.test(label(b));
     grid.setAttribute('data-glass-ggrid', '');
     for (const c of grid.children) {
       if (c.contains(t)) {
         c.setAttribute('data-glass-gcell', 'text');
-        for (const b of c.querySelectorAll('button, [role="button"]')) b.setAttribute('data-glass-zenhide', '');
+        for (const b of c.querySelectorAll('button, [role="button"]')) if (!stops(b)) b.setAttribute('data-glass-zenhide', '');
       } else if (mic && c.contains(mic)) {
         c.setAttribute('data-glass-gcell', 'keep');
         for (const b of c.querySelectorAll('button, [role="button"]')) {
-          if (b !== mic && !b.contains(mic) && !mic.contains(b)) b.setAttribute('data-glass-zenhide', '');
+          if (b !== mic && !b.contains(mic) && !mic.contains(b) && !stops(b)) b.setAttribute('data-glass-zenhide', '');
         }
       } else c.setAttribute('data-glass-zenhide', '');
     }
@@ -807,8 +842,15 @@ let glassScript = #"""
 
   // The small disclaimer line under the input box, hidden in zen mode.
   let fine = null;
+  let fineMisses = 0, fineNext = 0;
   function markFinePrint() {
     if ((fine && fine.isConnected) || !document.body) return;
+    // The search reads every line of text on the page, so a page that turns
+    // out not to have the line is asked less and less often.
+    const nowFine = performance.now();
+    if (nowFine < fineNext) return;
+    fineMisses++;
+    fineNext = nowFine + Math.min(30000, 500 * fineMisses * fineMisses);
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = walker.nextNode())) {
@@ -822,6 +864,7 @@ let glassScript = #"""
       }
       e.setAttribute('data-glass-fine', '');
       fine = e;
+      fineMisses = 0; fineNext = 0;
       return;
     }
   }
@@ -829,7 +872,7 @@ let glassScript = #"""
   let queued = new Set(), timer = 0, lastFlush = 0, lastMark = 0, markTimer = 0;
   // Your own message never gets a bubble on Google either. Google marks it
   // for screen readers with a hidden "You said:" heading.
-  const shapeSeen = new WeakMap();
+  const shapeSeen = new WeakMap(), bubbleSeen = new WeakMap(), headingSeen = new WeakMap();
   function markGoogle() {
     // By shape: a tinted, rounded box sitting at the right that is not a
     // control and holds no link or text field. (A message just sent carries no
@@ -854,6 +897,14 @@ let glassScript = #"""
             !(el.innerText || '').trim() && !el.querySelector('a[href], textarea, input, img, video, canvas')) {
           el.setAttribute('data-glass-bubble', 'loader');
           learnBubble(el);
+          // The box masks a spinning colour wheel, leaving a thin ring of it
+          // showing. Without the box the whole wheel would show, so it goes too.
+          let host = el;
+          while (host.parentElement && host.parentElement !== main && host.parentElement.offsetHeight <= 120) host = host.parentElement;
+          for (const g of host.querySelectorAll('div, span')) {
+            if (g === el || g.hasAttribute('data-glass-bubble') || (g.textContent || '').trim()) continue;
+            if (/gradient/.test(getComputedStyle(g).backgroundImage)) { g.setAttribute('data-glass-bubble', 'glow'); learnBubble(g); }
+          }
           continue;
         }
         if (parseFloat(cs.borderTopLeftRadius) < 14) continue;
@@ -868,6 +919,9 @@ let glassScript = #"""
       // Anything tinted that later appears in a bubble's place (Google plays a
       // coloured chip over a greeting for half a second) goes the same way.
       for (const b of main ? main.querySelectorAll('[data-glass-bubble]') : []) {
+        // (Each bubble is watched for its first seconds only.)
+        const since = bubbleSeen.get(b);
+        if (since === undefined) bubbleSeen.set(b, now); else if (now - since > 8000) continue;
         const box = b.parentElement;
         if (!box || box === main || box.offsetHeight > 200) continue;
         for (const el of box.querySelectorAll('div, span')) {
@@ -880,6 +934,8 @@ let glassScript = #"""
     try {
       for (const h of document.querySelectorAll('[role="main"] h2, [role="main"] h3')) {
         if (!/^You said/.test(h.textContent) || !h.parentElement) continue;
+        const since = headingSeen.get(h), now = performance.now();
+        if (since === undefined) headingSeen.set(h, now); else if (now - since > 8000) continue;
         for (const el of h.parentElement.querySelectorAll('*')) {
           if (el.hasAttribute('data-glass-bubble') || el.closest('[data-glass-actions]') || !el.offsetWidth || el.matches('button, [role="button"]')) continue;
           const cs = getComputedStyle(el);
@@ -932,13 +988,12 @@ let glassScript = #"""
   let arrangeTimer = 0, lastSyncArrange = -1000;
   function arrangeSoon() {
     if (!G.zen || arrangeTimer) return;
-    // (A page that has gone this long without an input box is checked less often.)
     arrangeTimer = setTimeout(() => {
       arrangeTimer = 0;
       if (settled()) return;
       try { compact(); nameHint(); } catch (e) { G.lastError = 'arrange: ' + e; }
       if (arranged()) { unveil(); scan(document.querySelector(ARRANGED)); try { reportPanels(); } catch (e) {} }
-    }, performance.now() < 15000 ? 16 : 250);
+    }, 16);
   }
   // A freshly loaded page stays unseen until zen has arranged it. It is shown
   // anyway when it turns out to have no input box, or after a few seconds.
@@ -950,7 +1005,7 @@ let glassScript = #"""
     if (G.timeline.zen == null && arranged()) G.timeline.zen = Math.round(performance.now());
   }
   function veil() {
-    if (!G.zen) return;
+    if (!G.zen || !zenHere()) return;
     document.documentElement.setAttribute('data-glass-veil', '');
     veilTimer = setInterval(() => {
       const now = performance.now();
@@ -1010,7 +1065,7 @@ let glassScript = #"""
       if (queued.size && !timer) timer = setTimeout(flush, 120);
       // An input box the page has just built or rebuilt is arranged right
       // here, before the browser draws, so it is never seen un-arranged.
-      if (G.zen && queued.size && !settled()) {
+      if (G.zen && queued.size && zenHere() && !settled()) {
         if (performance.now() - lastSyncArrange > 80) {
           try { compact(); nameHint(); } catch (e) { G.lastError = 'arrange now: ' + e; }
           if (settled()) unveil(); else lastSyncArrange = performance.now();
@@ -1036,14 +1091,14 @@ let glassScript = #"""
       try { reportPanels(); } catch (e) { G.lastError = 'panels: ' + e; }
     }, 250);
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-      setTimeout(() => { revalidate(); sweep(); }, 200);
+      setTimeout(() => { revalidate(); sweep(true); }, 200);
     });
     let resizeTimer = 0;
     addEventListener('resize', () => {
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => { sweep(); mark(); }, 300);
+      resizeTimer = setTimeout(() => { sweep(true); mark(); }, 300);
     });
-    addEventListener('load', () => sweep());
+    addEventListener('load', () => sweep(true));
 
     // Tell the app which cursor the page wants under the mouse.
     let cursorTimer = 0, cursorAt = 0, lastCursor = '', mouseX = 0, mouseY = 0;
@@ -1081,6 +1136,7 @@ let glassScript = #"""
     const a = Math.max(0, Math.min(100, v));
     document.documentElement.style.setProperty('--glass-a', a + '%');
     document.documentElement.style.setProperty('--glass-p', a / 2 + '%');
+    document.documentElement.style.setProperty('--glass-g', Math.max(30, a) + '%'); // Google's input strip
   };
   G.setZen = (v) => {
     G.zen = !!v;
@@ -1130,8 +1186,14 @@ let glassScript = #"""
   }
   // Presses send once there is text and the page allows it. (Zen hides the
   // send button; it still works.) The nearest send button to the input wins.
+  // Only one wait runs at a time, and it gives up the moment you press a key
+  // or the shortcut again: text you type yourself is never sent for you.
+  let sendWait = 0;
+  addEventListener('keydown', (e) => { if (e.isTrusted) sendWait++; }, true);
   async function sendWhenReady(limit) {
+    const mine = ++sendWait;
     for (const t0 = performance.now(); performance.now() - t0 < limit;) {
+      if (mine !== sendWait) return false;
       if (inputText()) {
         const el = inputBox();
         let b = null;
@@ -1143,16 +1205,17 @@ let glassScript = #"""
     return false;
   }
   G.dictate = async () => {
+    sendWait++; // a second press ends any wait the first one left behind
     const outcome = async (limit) => (await sendWhenReady(limit)) ? 'sent' : inputText() ? 'typed' : 'empty';
     // ChatGPT offers one button that finishes the dictation and sends it.
     const both = labelled(DICTATE.finishAndSend);
     if (both) { both.click(); dictating = false; return 'sent'; }
     const stop = labelled(DICTATE.stop);
-    if (stop) { stop.click(); dictating = false; return outcome(20000); }
+    if (stop) { stop.click(); dictating = false; return outcome(8000); }
     if (dictating) {
       dictating = false;
       // A microphone button that changed since it was pressed is still listening.
-      const mic = labelled(DICTATE.start) || labelled(/listening|stop/i);
+      const mic = labelled(DICTATE.start) || labelled(/listening|^stop (?!stream|generat|respon)/i);
       const on = mic && ((mic.getAttribute('aria-label') || '') !== micLabel || mic.getAttribute('aria-pressed') === 'true');
       if (on) mic.click();
       if (on || inputText()) return outcome(on ? 8000 : 2000);

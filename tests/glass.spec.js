@@ -636,3 +636,332 @@ test.describe('dictate, then send, on one shortcut', () => {
     expect(await page.evaluate(() => window.__glass.dictate())).toBe('no-mic');
   });
 });
+
+// Each of these failed once in the real app. They are kept apart so a failure
+// names the thing that came back.
+test.describe('regressions: Google', () => {
+  const GOOGLE = { fixture: 'google', url: 'https://www.google.com/search?udm=50' };
+  const docked = (page) => page.waitForSelector('[data-glass-gdock]', { state: 'attached' });
+  const dockHTML = '<div class="box"><div class="grid"><div class="text"><textarea placeholder="Ask anything"></textarea></div>' +
+    '<div class="tools"><button aria-label="Add files, tools, and more">+</button></div>' +
+    '<div class="end"><button aria-label="Microphone">m</button><button aria-label="Send">s</button></div></div></div>';
+
+  test('zen hides the row of search tabs, and only that navigation', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await docked(page);
+    await expect(page.locator('.tabs')).toBeHidden();
+    await page.evaluate(() => {
+      const nav = document.createElement('div');
+      nav.setAttribute('role', 'navigation'); nav.setAttribute('aria-label', 'AI Mode history'); nav.className = 'drawer';
+      nav.innerHTML = '<div role="list"><div role="listitem">An old chat</div></div>';
+      nav.style.cssText = 'position:fixed;left:0;top:0;width:120px;height:200px';
+      document.body.appendChild(nav);
+    });
+    await expect(page.locator('.drawer')).toBeVisible();
+    await page.evaluate(() => window.__glass.setZen(false));
+    await expect(page.locator('.tabs')).toBeVisible();
+  });
+
+  test('the tabs are hidden by the stylesheet alone, before anything is marked', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    // Straight after the page arrives; the input box (and so the marking) comes 300 ms later.
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).display)).toBe('none');
+    expect(await page.evaluate(() => document.querySelector('.tabs').hasAttribute('data-glass-zenhide'))).toBe(false);
+  });
+
+  test('icons under a reply are hidden by the stylesheet alone', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await docked(page);
+    const shown = await page.evaluate(() => {
+      const row = document.createElement('div');
+      row.innerHTML = '<button aria-label="Copy text">c</button><button aria-label="Share">s</button><button aria-label="Bad response">b</button>';
+      document.querySelector('[role="main"]').appendChild(row);
+      // Read in the same task that added them: no marking pass has run yet.
+      return [...row.children].map((b) => getComputedStyle(b).display);
+    });
+    expect(shown).toEqual(['none', 'none', 'none']);
+  });
+
+  test('an ordinary Google results page keeps its top bar and tabs in zen', async ({ page }) => {
+    await open(page, { fixture: 'google', url: 'https://www.google.com/search?q=weather', zen: true });
+    await page.waitForSelector('.dock');
+    await page.waitForTimeout(400);
+    await expect(page.locator('header')).toBeVisible();
+    await expect(page.locator('.tabs')).toBeVisible();
+    await expect(page.locator('button[aria-label="Send"]')).toBeVisible();
+    expect(await page.locator('[data-glass-gdock], [data-glass-ggrid]').count()).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.hasAttribute('data-glass-veil'))).toBe(false);
+  });
+
+  test('the loader loses the colour wheel behind it as well as its grey box', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await page.waitForSelector('.loader[data-glass-bubble]');
+    await page.waitForSelector('.glow[data-glass-bubble]');
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('.glow')).backgroundImage)).toBe('none');
+    expect(await backgroundAlpha(page, '.loader')).toBe(0);
+    expect(await backgroundAlpha(page, '.loader i')).toBe(1);
+  });
+
+  test('a loader that appears later is cleared at once by what was learned', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await page.waitForSelector('.glow[data-glass-bubble]');
+    const seen = await page.evaluate(() => {
+      const ring = document.querySelector('.ring').cloneNode(true);
+      ring.querySelectorAll('[data-glass-bubble]').forEach((e) => e.removeAttribute('data-glass-bubble'));
+      document.querySelector('[role="main"]').appendChild(ring);
+      const css = (sel) => getComputedStyle(ring.querySelector(sel));
+      return { box: css('.loader').backgroundColor, wheel: css('.glow').backgroundImage };
+    });
+    expect(seen.wheel).toBe('none');
+    expect(seen.box).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+  });
+
+  test('the input strip tint follows the opacity slider, and never drops below its floor', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true, alpha: 0 });
+    await docked(page);
+    expect(await backgroundAlpha(page, '.dock')).toBeCloseTo(0.3, 2);
+    await page.evaluate(() => window.__glass.setAlpha(70));
+    await expect.poll(() => backgroundAlpha(page, '.dock')).toBeCloseTo(0.7, 2);
+  });
+
+  test('an input box the page rebuilds is arranged again straight away', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await docked(page);
+    await page.evaluate((html) => {
+      document.querySelector('.dock').remove();
+      const dock = document.createElement('div');
+      dock.className = 'dock rebuilt';
+      dock.innerHTML = html;
+      document.body.appendChild(dock);
+    }, dockHTML);
+    await page.waitForSelector('.rebuilt[data-glass-gdock]', { state: 'attached', timeout: 300 });
+    await expect(page.locator('.rebuilt button[aria-label="Send"]')).toBeHidden();
+    await expect(page.locator('.rebuilt button[aria-label="Microphone"]')).toBeVisible();
+    await expect(page.locator('.rebuilt textarea')).toHaveAttribute('placeholder', 'Ask Glassglow');
+    expect(await page.locator('[data-glass-gdock]').count()).toBe(1);
+  });
+
+  test('a microphone button that arrives after the first arrangement still shows', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await docked(page);
+    await page.evaluate(() => {
+      document.querySelector('.dock').remove();
+      const dock = document.createElement('div');
+      dock.className = 'dock late';
+      dock.innerHTML = '<div class="box"><div class="grid"><div class="text"><textarea placeholder="Ask anything"></textarea>' +
+        '<button aria-label="Add files, tools, and more">+</button></div></div></div>';
+      document.body.appendChild(dock);
+    });
+    await page.waitForSelector('.late [data-glass-ggrid]', { state: 'attached' });
+    await page.evaluate(() => {
+      const end = document.createElement('div');
+      end.className = 'end';
+      end.innerHTML = '<button aria-label="Microphone">m</button><button aria-label="Send">s</button>';
+      document.querySelector('.late .grid').appendChild(end);
+    });
+    await expect(page.locator('.late button[aria-label="Microphone"]')).toBeVisible();
+    await expect(page.locator('.late button[aria-label="Send"]')).toBeHidden();
+    await expect.poll(() => page.locator('[data-glass-ggrid]').count()).toBe(1);
+  });
+
+  test('a Stop button stays within reach while an answer streams', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await docked(page);
+    await page.evaluate(() => {
+      const b = document.createElement('button');
+      b.setAttribute('aria-label', 'Stop'); b.textContent = 'x';
+      document.querySelector('.end').appendChild(b);
+      window.__glass.rescan();
+    });
+    await page.waitForTimeout(700);
+    await expect(page.locator('.end button[aria-label="Stop"]')).toBeVisible();
+    await expect(page.locator('.end button[aria-label="Send"]')).toBeHidden();
+  });
+});
+
+test.describe('regressions: remembered bubble styles', () => {
+  const GOOGLE = { fixture: 'google', url: 'https://www.google.com/search?udm=50' };
+  const KEY = 'glassglow-bubble-classes';
+  const store = (page, value) => page.addInitScript(([k, v]) => {
+    if (location.hostname === 'www.google.com') localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+  }, [KEY, value]);
+
+  test('what is learned is saved with a date', async ({ page }) => {
+    await open(page, GOOGLE);
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    const saved = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+    expect(saved.list).toContain('.layer');
+    expect(Date.now() - saved.at).toBeLessThan(60000);
+    expect(await page.evaluate(() => window.__glass.learned())).toContain('.layer');
+  });
+
+  test('stored entries that are not plain class names are thrown away', async ({ page }) => {
+    await store(page, { at: Date.now(), list: ['.fine', '.a}body{display:none', 'div', '*', '.x, body', 42, null, '.ok.two'] });
+    await open(page, GOOGLE);
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    const learned = await page.evaluate(() => window.__glass.learned());
+    expect(learned).toEqual(expect.arrayContaining(['.fine', '.ok.two']));
+    for (const bad of learned) expect(bad).toMatch(/^(\.[-\w\\]+)+$/);
+    // ...and the page is intact, with the bubble rule still working.
+    await expect(page.locator('[role="main"]')).toBeVisible();
+    expect(await backgroundAlpha(page, '.fresh .layer')).toBe(0);
+  });
+
+  test('entries older than two weeks are forgotten', async ({ page }) => {
+    await store(page, { at: Date.now() - 20 * 864e5, list: ['.stale'] });
+    await open(page, GOOGLE);
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    expect(await page.evaluate(() => window.__glass.learned())).not.toContain('.stale');
+  });
+
+  test('the old undated list and broken data are ignored without harm', async ({ page }) => {
+    await store(page, ['.old']);
+    await open(page, GOOGLE);
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    expect(await page.evaluate(() => window.__glass.learned())).not.toContain('.old');
+    expect(await page.evaluate(() => window.__glass.lastError || null)).toBeNull();
+  });
+
+  test('broken JSON in storage is ignored without harm', async ({ page }) => {
+    await store(page, '{not json');
+    await open(page, GOOGLE);
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    expect(await backgroundAlpha(page, '.fresh .layer')).toBe(0);
+  });
+
+  test('a class shared by many things on the page is never learned', async ({ page }) => {
+    await open(page, GOOGLE);
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    await page.evaluate(() => {
+      const main = document.querySelector('[role="main"]');
+      for (let i = 0; i < 45; i++) { const d = document.createElement('div'); d.className = 'common'; main.appendChild(d); }
+      const b = document.createElement('div');
+      b.className = 'common';
+      b.style.cssText = 'width:90px;height:40px;margin-left:auto;margin-right:16px;background:rgb(43,45,49);border-radius:24px';
+      b.id = 'shared';
+      main.appendChild(b);
+    });
+    await page.waitForSelector('#shared[data-glass-bubble]');
+    expect(await page.evaluate(() => window.__glass.learned())).not.toContain('.common');
+  });
+
+  test('a stored class never clears a button or a link', async ({ page }) => {
+    await store(page, { at: Date.now(), list: ['.cta'] });
+    await open(page, GOOGLE);
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    const alpha = await page.evaluate(() => {
+      const b = document.createElement('button');
+      b.className = 'cta'; b.textContent = 'Go'; b.style.background = 'rgb(10, 90, 200)';
+      document.querySelector('[role="main"]').appendChild(b);
+      return getComputedStyle(b).backgroundColor;
+    });
+    expect(alpha).toBe('rgb(10, 90, 200)');
+  });
+});
+
+test.describe('regressions: dictate shortcut', () => {
+  const ready = async (page) => {
+    await open(page, { zen: true });
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    await page.evaluate(() => {
+      window.__events = [];
+      document.querySelector('form .send').addEventListener('click', () =>
+        window.__events.push('send:' + document.querySelector('form textarea').value));
+    });
+  };
+  const button = (page, label, event) => page.evaluate(([label, event]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = 'x'; b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => window.__events.push(event));
+    document.querySelector('form .trail').appendChild(b);
+  }, [label, event]);
+
+  test('what you type yourself after an empty dictation is not sent for you', async ({ page }) => {
+    await ready(page);
+    // Dictation that hears nothing: Stop leaves the box empty.
+    await page.evaluate(() => {
+      document.querySelector('form .mic').addEventListener('click', (e) => {
+        e.currentTarget.remove();
+        const b = document.createElement('button');
+        b.type = 'button'; b.setAttribute('aria-label', 'Stop dictation'); b.textContent = 'x';
+        b.addEventListener('click', (ev) => ev.currentTarget.remove());
+        document.querySelector('form .trail').appendChild(b);
+      });
+    });
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('started');
+    const second = page.evaluate(() => window.__glass.dictate());
+    await page.waitForTimeout(300);
+    await page.locator('form textarea').focus();
+    await page.keyboard.type('my own words');
+    expect(await second).toBe('typed');
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => window.__events)).toEqual([]);
+    expect(await page.locator('form textarea').inputValue()).toBe('my own words');
+  });
+
+  test('it never presses the button that stops an answer', async ({ page }) => {
+    await ready(page);
+    await page.evaluate(() => {
+      document.querySelector('form .mic').addEventListener('click', (e) => e.currentTarget.remove());
+    });
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('started');
+    await button(page, 'Stop streaming', 'stop-stream');
+    await button(page, 'Stop generating', 'stop-generating');
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('no-mic');
+    expect(await page.evaluate(() => window.__events)).toEqual([]);
+  });
+
+  test('a second press ends the wait the first one left behind', async ({ page }) => {
+    await ready(page);
+    await page.evaluate(() => {
+      document.querySelector('form .mic').addEventListener('click', (e) => {
+        const mic = e.currentTarget;
+        mic.style.display = 'none';
+        const b = document.createElement('button');
+        b.type = 'button'; b.setAttribute('aria-label', 'Stop dictation'); b.textContent = 'x';
+        b.addEventListener('click', (ev) => { ev.currentTarget.remove(); mic.style.display = ''; });
+        document.querySelector('form .trail').appendChild(b);
+      });
+    });
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('started');
+    const waiting = page.evaluate(() => window.__glass.dictate()); // stops; waits for words that never come
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('started'); // pressed again
+    expect(await waiting).toBe('empty');
+  });
+});
+
+test.describe('regressions: ChatGPT zen', () => {
+  test('the hidden top bar takes no clicks, so the window can be dragged there', async ({ page }) => {
+    await open(page, { zen: true });
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    const hits = await page.evaluate(() => {
+      const h = document.querySelector('header');
+      const r = h.getBoundingClientRect();
+      const points = [[r.left + 10, r.top + 10], [r.left + r.width / 2, r.top + r.height / 2], [r.right - 10, r.bottom - 5]];
+      return points.map(([x, y]) => { const e = document.elementFromPoint(x, y); return !!e && h.contains(e); });
+    });
+    expect(hits).toEqual([false, false, false]);
+  });
+
+  test('zen off and on again leaves no marks behind and loses none', async ({ page }) => {
+    await open(page, { zen: true });
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    const marks = () => page.evaluate(() => document.querySelectorAll(
+      '[data-glass-strip],[data-glass-row],[data-glass-cell],[data-glass-flat],[data-glass-zenhide],[data-glass-drop]').length);
+    const first = await marks();
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate(() => window.__glass.setZen(false));
+      expect(await marks()).toBe(0);
+      await page.evaluate(() => window.__glass.setZen(true));
+      await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    }
+    expect(await marks()).toBe(first);
+  });
+
+  test('the page is shown again even when zen can find nothing to arrange', async ({ page }) => {
+    await open(page, { fixture: 'noInput', zen: true });
+    await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute('data-glass-veil')), { timeout: 5000 }).toBe(false);
+    expect(await page.evaluate(() => getComputedStyle(document.body).opacity)).toBe('1');
+  });
+});

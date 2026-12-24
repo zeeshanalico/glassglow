@@ -33,7 +33,11 @@ extension AppDelegate {
             self.statusLabel.textColor = recording ? .systemRed : .secondaryLabelColor
             self.listenItem.title = self.listener.state == .recording ? "Stop and Add to Chat"
                 : self.listener.state == .processing ? "Cancel Transcription" : "Start Recording"
-            self.refreshButtons()
+            // The icons change with the state, not with every tick of the clock.
+            if self.listener.state != self.shownListenState {
+                self.shownListenState = self.listener.state
+                self.refreshButtons()
+            }
         }
         listener.onResult = { [weak self] text, typedLive in
             guard let self = self else { return }
@@ -101,6 +105,10 @@ extension AppDelegate {
             if (!cur.startsWith(st.base)) return 'edited';
             const want = st.base + (st.base && text ? ' ' : '') + text;
             if (cur !== want) {
+              // While you are selecting text elsewhere on the page (to copy part
+              // of a reply), the typing waits; the final text always goes in.
+              const picked = getSelection();
+              if (!final && picked && !picked.isCollapsed && !el.contains(picked.anchorNode)) return 'typed';
               el.focus();
               if (el.isContentEditable) {
                 const sel = getSelection(); sel.selectAllChildren(el); sel.collapseToEnd();

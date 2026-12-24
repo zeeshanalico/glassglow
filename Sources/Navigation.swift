@@ -71,11 +71,16 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         // -999 is a cancelled load and 102 a download taking over; neither is a failure.
         guard webView === self.webView, code != NSURLErrorCancelled, code != 102 else { return }
         statusLabel.textColor = .secondaryLabelColor
-        statusLabel.stringValue = "Can't reach \(providerName). Trying again…"
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        // With nothing on screen the load is tried again; with an earlier page
+        // still showing, that page stays and the message just goes away.
+        let nothingShown = webView.url == nil || webView.url == failed
+        let message = nothingShown ? "Can't reach \(providerName). Trying again…" : "Can't reach \(providerName)"
+        statusLabel.stringValue = message
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self = self, !self.webView.isLoading, self.webView.url == nil || self.webView.url == failed else { return }
-            self.statusLabel.stringValue = ""
+            guard let self = self else { return }
+            if self.statusLabel.stringValue == message { self.statusLabel.stringValue = "" }
+            guard !self.webView.isLoading, self.webView.url == nil || self.webView.url == failed else { return }
             self.webView.load(URLRequest(url: failed ?? homeURL))
         }
     }
@@ -101,6 +106,15 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         // Google follows the system's light or dark setting; dark suits glass.
         webView.appearance = google ? NSAppearance(named: .darkAqua) : nil
         webView.setValue(!glassy, forKey: "drawsBackground")
+        // Going back or forward can land on the other assistant; the switch's
+        // wording and New Chat follow the one that is showing.
+        if glassy {
+            let aiMode = google && (webView.url?.query ?? "").contains("udm=50")
+            if aiMode != usingGoogle, aiMode || !google {
+                defaults.set(aiMode ? "google" : "chatgpt", forKey: "provider")
+                refreshProvider()
+            }
+        }
         if debugLog { DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self.debugAfterLoad() } }
         // A new page starts with its sidebar closed and reports afresh.
         let stale = sidebarOpen || headerKept
@@ -191,6 +205,9 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         let host = origin.host.lowercased()
-        decisionHandler(host == "chatgpt.com" || host.hasSuffix(".chatgpt.com") ? .grant : .prompt)
+        // The two assistants' own pages may use the microphone (macOS still asks
+        // once for the app itself); anything else has to ask.
+        let ours = host == "chatgpt.com" || host.hasSuffix(".chatgpt.com") || host == "www.google.com" || host == "google.com"
+        decisionHandler(ours ? .grant : .prompt)
     }
 }

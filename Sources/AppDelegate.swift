@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var installPending = false
     var liveSessionShown = 0
     var liveBusy = false
+    var shownListenState: Listener.State?
     var liveWaiting: (String, Int, Bool)?
 
 
@@ -558,7 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             }
             return event
         }
-        debugWatchCursor()
+        if debugLog { debugWatchCursor() }
     }
 
     // MARK: Panels

@@ -245,7 +245,7 @@ extension AppDelegate {
         do {
             if service.status == .enabled { try service.unregister() } else { try service.register() }
         } catch {
-            statusLabel.stringValue = "Could not change Open at Login: \(error.localizedDescription)"
+            flash("Could not change Open at Login: \(error.localizedDescription)", seconds: 6)
         }
         defaults.set(service.status == .enabled, forKey: "openAtLogin")
         loginItem?.state = service.status == .enabled ? .on : .off
@@ -273,7 +273,7 @@ extension AppDelegate {
             let text = "Glassglow \(version) zen=\(self.zen) fullZen=\(self.fullZen) sidebarOpen=\(self.sidebarOpen) headerKept=\(self.headerKept) style=\(self.glassStyle)\n\(page)"
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-            self.statusLabel.stringValue = "Diagnostics copied; paste them to whoever is helping"
+            self.flash("Diagnostics copied; paste them to whoever is helping", seconds: 4)
         }
     }
 
@@ -299,16 +299,28 @@ extension AppDelegate {
         let id = EventHotKeyID(signature: OSType(0x474C_4153), id: 1)
         let status = RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey), id,
                                          GetApplicationEventTarget(), 0, &hotKeyRef)
-        if status != noErr { NSLog("Glassglow: could not register the global hotkey (%d)", status) }
         // Control+Option+R starts and stops a recording from any app.
         var recordRef: EventHotKeyRef?
         let recordID = EventHotKeyID(signature: OSType(0x474C_4153), id: 2)
-        RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(controlKey | optionKey), recordID,
-                            GetApplicationEventTarget(), 0, &recordRef)
+        let recordStatus = RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(controlKey | optionKey), recordID,
+                                               GetApplicationEventTarget(), 0, &recordRef)
         // Control+Option+D brings the window forward and starts dictating; again sends.
         var dictateRef: EventHotKeyRef?
         let dictateID = EventHotKeyID(signature: OSType(0x474C_4153), id: 3)
-        RegisterEventHotKey(UInt32(kVK_ANSI_D), UInt32(controlKey | optionKey), dictateID,
-                            GetApplicationEventTarget(), 0, &dictateRef)
+        let dictateStatus = RegisterEventHotKey(UInt32(kVK_ANSI_D), UInt32(controlKey | optionKey), dictateID,
+                                                GetApplicationEventTarget(), 0, &dictateRef)
+        // A shortcut another app already holds would otherwise just do nothing.
+        let taken = hotKeysTaken([("Space", status), ("R", recordStatus), ("D", dictateStatus)])
+        if !taken.isEmpty {
+            NSLog("Glassglow: could not register global shortcuts: %@", taken.joined(separator: ", "))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.flash("Another app is using Control+Option+" + taken.joined(separator: ", ") + ", so it won't work here", seconds: 8)
+            }
+        }
+    }
+
+    /// The keys whose registration failed.
+    func hotKeysTaken(_ results: [(String, OSStatus)]) -> [String] {
+        results.filter { $0.1 != noErr }.map { $0.0 }
     }
 }
