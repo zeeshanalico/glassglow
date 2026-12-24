@@ -11,7 +11,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/Glassglow" Sources/*.swift \
-    -framework Cocoa -framework WebKit -framework Carbon
+    -framework Cocoa -framework WebKit -framework Carbon -framework ServiceManagement
 
 cp Info.plist "$APP/Contents/Info.plist"
 

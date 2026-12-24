@@ -16,6 +16,7 @@ chatgpt.com, and you sign in there yourself.
 - Listen: records the sound your Mac is playing, transcribes it on the Mac and
   puts the text in the chat input
 - Control+Option+Space shows or hides the window from any app
+- Open at Login (in the Glassglow menu), so the shortcut is always ready
 
 ## Requirements
 

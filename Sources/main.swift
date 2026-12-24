@@ -1,5 +1,6 @@
 import Cocoa
 import WebKit
+import ServiceManagement
 import Carbon.HIToolbox
 
 // Window-server calls that set how strongly a see-through window blurs what is
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     var forcedCursor = false
     var panelHost: NSView!
     var panelViews: [NSVisualEffectView] = []
+    var loginItem: NSMenuItem?
     var lastPanels: [[Double]] = []
     var maskCache: [CGFloat: NSImage] = [:]
     var textButton: NSButton!
@@ -519,6 +521,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
+    /// Adds or removes the app from the Mac's login items (System Settings ›
+    /// General › Login Items shows the same switch).
+    @objc func toggleOpenAtLogin() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled { try service.unregister() } else { try service.register() }
+        } catch {
+            statusLabel.stringValue = "Could not change Open at Login: \(error.localizedDescription)"
+        }
+        defaults.set(service.status == .enabled, forKey: "openAtLogin")
+        loginItem?.state = service.status == .enabled ? .on : .off
+        dlog("login item status:", service.status.rawValue)
+    }
+
     @objc func copyDiagnostics() {
         webView.evaluateJavaScript("window.__glass ? window.__glass.stats() : 'no glass script'") { result, error in
             let page = (result as? String) ?? String(describing: error ?? "nil" as Any)
@@ -607,6 +623,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
         let app = NSMenu()
         app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        loginItem = app.addItem(withTitle: "Open at Login", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
+        // Installing an update can drop the login item; put it back if it was wanted.
+        if defaults.bool(forKey: "openAtLogin"), SMAppService.mainApp.status != .enabled {
+            try? SMAppService.mainApp.register()
+        }
+        loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        dlog("login item status at launch:", SMAppService.mainApp.status.rawValue)
         app.addItem(.separator())
         app.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
