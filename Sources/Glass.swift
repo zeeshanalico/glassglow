@@ -339,14 +339,16 @@ let glassScript = #"""
   }
   // The sidebar is closed automatically once per request (page load, or the
   // app's toggle). After that the page's own sidebar button is left to work.
-  let hideDone = false;
+  let hideDone = false, hideTries = 0;
   function reportSidebar() {
     let px = 0;
     const sb = findSidebar();
     const open = sidebarOpen();
     if (G.hideSidebar && open) {
       if (!hideDone) {
-        if (sidebarButton('Close')) { pressSidebar('Close'); return; }
+        // A few tries, then stop: never click away at a page that won't close it.
+        if (sidebarButton('Close') && hideTries < 5) { if (pressSidebar('Close')) hideTries++; return; }
+        hideDone = true;
       } else {
         G.hideSidebar = false; // opened from the page itself
       }
@@ -630,6 +632,33 @@ let glassScript = #"""
       resizeTimer = setTimeout(() => { sweep(); mark(); }, 300);
     });
     addEventListener('load', () => sweep());
+
+    // Tell the app which cursor the page wants under the mouse.
+    let cursorTimer = 0, cursorAt = 0, lastCursor = '', mouseX = 0, mouseY = 0;
+    const sendCursor = (name) => {
+      if (name === lastCursor) return;
+      lastCursor = name;
+      try { webkit.messageHandlers.glass.postMessage({ cursor: name }); } catch (e) {}
+    };
+    const readCursor = () => {
+      cursorTimer = 0;
+      cursorAt = performance.now();
+      const el = document.elementFromPoint(mouseX, mouseY);
+      if (!el) return sendCursor('auto');
+      let name = getComputedStyle(el).cursor.split(',').pop().trim();
+      if (name === 'auto') {
+        name = el.closest('input:not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"]') ? 'text'
+          : el.closest('a[href]') ? 'pointer' : 'auto';
+      }
+      sendCursor(name);
+    };
+    addEventListener('mousemove', (e) => {
+      mouseX = e.clientX; mouseY = e.clientY;
+      // At once when the mouse has been still, otherwise at most 25 times a second.
+      if (performance.now() - cursorAt > 40) readCursor();
+      else if (!cursorTimer) cursorTimer = setTimeout(readCursor, 40);
+    }, { passive: true, capture: true });
+    document.addEventListener('mouseleave', () => sendCursor('auto'));
   }
 
   G.rescan = () => { revalidate(); scan(); markHeaders(); markFinePrint(); compact(); };
@@ -650,6 +679,7 @@ let glassScript = #"""
     const open = sidebarOpen();
     G.hideSidebar = open;
     hideDone = false;
+    hideTries = 0;
     lastSidebarClick = 0;
     if (!pressSidebar(open ? 'Close' : 'Open') && open) {
       // No close button showing: the sidebar is a popover, which Escape closes.

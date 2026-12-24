@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     let listener = Listener()
     var ranListenTests = false
     var sidebarOpen = false
+    var wantedCursor: NSCursor?
+    var forcedCursor = false
     var panelHost: NSView!
     var panelViews: [NSVisualEffectView] = []
     var lastPanels: [[Double]] = []
@@ -156,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         buildWindow()
         buildMenu()
         setUpListener()
+        watchCursor()
         registerHotKey()
         let start = ProcessInfo.processInfo.environment["GLASS_DEBUG_URL"].flatMap(URL.init(string:)) ?? homeURL
         webView.load(URLRequest(url: start))
@@ -452,6 +455,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         leading.constant = -(sidebarWidth * webView.pageZoom).rounded()
     }
 
+    // MARK: Cursor
+
+    /// The page says which cursor it wants under the mouse (a hand over
+    /// buttons and links). WebKit does not reliably show it in a see-through
+    /// window, so the app sets it itself.
+    func cursor(named name: String) -> NSCursor? {
+        switch name {
+        case "pointer": return .pointingHand
+        case "text", "vertical-text": return .iBeam
+        case "grab": return .openHand
+        case "grabbing": return .closedHand
+        case "not-allowed", "no-drop": return .operationNotAllowed
+        case "crosshair": return .crosshair
+        case "ew-resize", "e-resize", "w-resize", "col-resize": return .resizeLeftRight
+        case "ns-resize", "n-resize", "s-resize", "row-resize": return .resizeUpDown
+        default: return nil
+        }
+    }
+
+    func applyCursor() {
+        guard let window = window, window.isKeyWindow || NSApp.isActive else { return }
+        let point = window.mouseLocationOutsideOfEventStream
+        guard let hit = window.contentView?.hitTest(point), hit === webView || hit.isDescendant(of: webView) else { return }
+        if let wanted = wantedCursor {
+            if NSCursor.current !== wanted { wanted.set() }
+            forcedCursor = true
+        } else if forcedCursor {
+            forcedCursor = false
+            NSCursor.arrow.set()
+        }
+    }
+
+    func watchCursor() {
+        NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseUp, .leftMouseDragged, .scrollWheel]) { [weak self] event in
+            // After the event has been handled, so nothing resets it straight away.
+            if let self = self, event.window === self.window, self.wantedCursor != nil || self.forcedCursor {
+                DispatchQueue.main.async { self.applyCursor() }
+            }
+            return event
+        }
+    }
+
     // MARK: Panels
 
     /// Draws a light, fixed blur behind each panel the page reports (sidebar,
@@ -501,6 +546,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.webView === webView, message.frameInfo.isMainFrame, let body = message.body as? [String: Any]
         else { return }
+        if let name = body["cursor"] as? String {
+            wantedCursor = cursor(named: name)
+            dlog("cursor wanted:", name)
+            return applyCursor()
+        }
         if let panels = body["panels"] as? [[Any]] {
             lastPanels = panels.map { $0.compactMap { ($0 as? NSNumber)?.doubleValue } }
             return showPanels(lastPanels)
@@ -657,7 +707,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return (web.value(forKey: "_isPlayingAudio") as? Bool) ?? false
         }
         refreshListenMenu()
-        if autoListen, !listener.setAutoListen(true) { autoListen = false }
+        listener.onAutoListenFailed = { [weak self] in
+            self?.autoListen = false
+            self?.refreshListenMenu()
+        }
+        if autoListen { listener.setAutoListen(true) }
     }
 
     func refreshListenMenu() {
@@ -672,7 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func toggleAutoListen() {
         autoListen.toggle()
         // If the Mac's sound can't be tapped, the setting goes back off.
-        if !listener.setAutoListen(autoListen) { autoListen = false }
+        listener.setAutoListen(autoListen)
         refreshListenMenu()
     }
 
@@ -860,6 +914,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func blurChanged(_ sender: NSSlider) {
         blurRadius = sender.doubleValue.rounded()
         if let other = menuSliders[#selector(blurChanged(_:))], other !== sender { other.doubleValue = blurRadius }
+        if glassStyle == 3, backdrop == nil {
+            // Already the adjustable style: only the radius moves while dragging.
+            CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), window.windowNumber, Int(blurRadius))
+            return
+        }
         glassStyle = 3
         applyGlassStyle()
     }
@@ -1032,7 +1091,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let host = webView.url?.host?.lowercased() ?? ""
         let glassy = host == "chatgpt.com" || host.hasSuffix(".chatgpt.com")
         webView.setValue(!glassy, forKey: "drawsBackground")
-        if glassy != onChatGPT {
+        // A new page starts with its sidebar closed and reports afresh.
+        let stale = sidebarOpen || headerKept
+        sidebarOpen = false
+        headerKept = false
+        wantedCursor = nil
+        if glassy != onChatGPT || stale {
             onChatGPT = glassy
             applyZenLayout()
         }

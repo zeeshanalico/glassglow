@@ -115,7 +115,7 @@ final class SystemAudioTap {
         var device = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultSystemOutputDevice,
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var status = AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
@@ -160,6 +160,7 @@ final class MicMonitor {
                 if !granted, self.wanted { self.onUnavailable?() }
                 guard granted, self.wanted else { return }
                 self.baseline = 0
+                self.bleed = 0
                 self.loudBuffers = 0
                 self.startedAt = Date()
                 self.work.async {
@@ -196,10 +197,25 @@ final class MicMonitor {
         }
     }
 
+    /// How loud the Mac itself is playing right now (set by the listener).
+    var systemLevel: Float = 0
+    /// How much of the Mac's own sound reaches the microphone, as a ratio.
+    private var bleed: Float = 0
+
     private func handle(_ level: Float) {
         guard wanted else { return }
         let calibrating = Date().timeIntervalSince(startedAt) < 1.2
-        let threshold = max(0.03, baseline * 4)
+        // The speakers are picked up by the microphone too. Learn how strongly
+        // (falling fast, rising slowly, so a voice does not teach it), and
+        // only count sound well above what the speakers alone explain.
+        let system = systemLevel
+        if system > 0.004 {
+            let ratio = min(level / system, 50)
+            if bleed == 0 || calibrating { bleed = bleed == 0 ? ratio : bleed * 0.7 + ratio * 0.3 }
+            else if ratio < bleed { bleed = bleed * 0.8 + ratio * 0.2 }
+            else { bleed = bleed * 0.98 + ratio * 0.02 }
+        }
+        let threshold = max(0.03, baseline * 4, bleed * system * 3)
         if !calibrating && level > threshold {
             loudBuffers += 1
             if loudBuffers >= 6 { loudBuffers = 0; onVoice?() }
@@ -290,9 +306,16 @@ final class LiveTranscriber {
                     compatibleWith: [transcriber], considering: format) else {
                     throw ListenError(step: "Choosing an audio format", code: -2)
                 }
+                try Task.checkCancellation()
                 let analyzer = SpeechAnalyzer(modules: [transcriber])
                 let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
                 try await analyzer.start(inputSequence: stream)
+                // Cancelled while this was being set up: don't leave it running.
+                if Task.isCancelled {
+                    continuation.finish()
+                    await analyzer.cancelAndFinishNow()
+                    throw CancellationError()
+                }
                 self.analyzer = analyzer
                 self.resultsTask = Task {
                     do {
@@ -365,6 +388,7 @@ final class LiveTranscriber {
 
     func cancel() {
         onText = nil
+        setupTask?.cancel()
         queue.async { self.continuation?.finish(); self.failed = true }
         resultsTask?.cancel()
         let analyzer = self.analyzer
@@ -419,6 +443,11 @@ final class Listener {
     var isOwnSoundPlaying: (() -> Bool)?
     private var micNote = ""
     private var starting = false
+    /// The transcriber settling the end of a recording, so it can still be cancelled.
+    private var finishing: LiveTranscriber?
+    /// Automatic recording could not be switched on.
+    var onAutoListenFailed: (() -> Void)?
+    private var outputChange: DispatchWorkItem?
     private var transcription: Task<Void, Never>?
     private var processingID = 0
     private var processingFile: URL?
@@ -433,6 +462,63 @@ final class Listener {
             // Shown next to the timer, so the switch is not silently useless.
             self?.micNote = " · mic off, speaking won't stop it"
         }
+        // Headphones plugged in, speakers chosen: the capture is tied to the
+        // old device and has to be set up again for the new one.
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main) { [weak self] _, _ in
+            guard let self = self else { return }
+            self.outputChange?.cancel()
+            let work = DispatchWorkItem { self.outputChanged() }
+            self.outputChange = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+        }
+    }
+
+    private func outputChanged() {
+        guard tapOn else { return }
+        dlog("output device changed, state:", state)
+        if state == .recording { finish(reason: "output changed") }
+        guard tapOn else { return } // a manual recording has just released it
+        tapWork.async {
+            self.tap.stop()
+            var problem: Error?
+            do {
+                try self.tap.start(on: self.queue) { [weak self] buffer in self?.receive(buffer) }
+            } catch { problem = error }
+            DispatchQueue.main.async {
+                self.lastBuffer = Date()
+                guard let problem = problem else { return }
+                self.tapOn = false
+                if self.state == .armed { self.state = .idle }
+                self.autoListen = false
+                self.onAutoListenFailed?()
+                self.onStatus?("Can't record the Mac's sound: \(problem)", false)
+                self.clearStatus(after: 6)
+            }
+        }
+    }
+
+    /// Sets the capture up without holding the window; `done` runs on the main thread.
+    private func startTapAsync(_ done: @escaping (Bool) -> Void) {
+        if tapOn && tap.isRunning { return done(true) }
+        tapWork.async {
+            var problem: Error?
+            do {
+                try self.tap.start(on: self.queue) { [weak self] buffer in self?.receive(buffer) }
+            } catch { problem = error }
+            DispatchQueue.main.async {
+                if let problem = problem {
+                    self.onStatus?("Can't record the Mac's sound: \(problem)", false)
+                    self.clearStatus(after: 6)
+                    return done(false)
+                }
+                self.tapOn = true
+                done(true)
+            }
+        }
     }
 
     // MARK: Controls
@@ -443,10 +529,21 @@ final class Listener {
         autoListen = on
         defer { updateWatchdog() }
         if on, state == .idle {
-            guard startTap() else { autoListen = false; return false }
-            state = .armed
-            needQuietFirst = false
-            onStatus?("Waiting for sound…", false)
+            onStatus?("Starting…", false)
+            startTapAsync { ok in
+                guard ok else {
+                    self.autoListen = false
+                    self.onAutoListenFailed?()
+                    return
+                }
+                // Switched back off, or a recording started, while this was setting up.
+                guard self.autoListen else { if self.state == .idle { self.stopTap() }; return }
+                guard self.state == .idle else { return }
+                self.state = .armed
+                self.needQuietFirst = false
+                self.onStatus?("Waiting for sound…", false)
+                self.updateWatchdog()
+            }
         } else if !on, state == .armed {
             stopTap()
             state = .idle
@@ -485,22 +582,11 @@ final class Listener {
             starting = true
             onStatus?("Starting…", false)
             let pressed = Date()
-            tapWork.async {
-                var problem: Error?
-                do {
-                    try self.tap.start(on: self.queue) { [weak self] buffer in self?.receive(buffer) }
-                } catch { problem = error }
-                DispatchQueue.main.async {
-                    self.starting = false
-                    dlog("tap ready after", Date().timeIntervalSince(pressed), "s")
-                    if let problem = problem {
-                        self.onStatus?("Can't record the Mac's sound: \(problem)", false)
-                        return self.clearStatus(after: 6)
-                    }
-                    self.tapOn = true
-                    guard self.state == .idle || self.state == .armed else { return }
-                    self.beginRecording(heard: false)
-                }
+            startTapAsync { ok in
+                self.starting = false
+                dlog("tap ready after", Date().timeIntervalSince(pressed), "s")
+                guard ok, self.state == .idle || self.state == .armed else { return }
+                self.beginRecording(heard: false)
             }
         case .recording:
             finish(reason: "stopped")
@@ -514,6 +600,8 @@ final class Listener {
             transcription?.cancel()
             transcription = nil
             processingID += 1 // a result that still arrives is ignored
+            finishing?.cancel() // also when it is stuck settling the last words
+            finishing = nil
             dropLive()
             if let url = processingFile { try? FileManager.default.removeItem(at: url) }
             processingFile = nil
@@ -585,7 +673,7 @@ final class Listener {
 
     private func handle(_ level: Float, fromTap: Bool = true) {
         let now = Date()
-        if fromTap { lastBuffer = now }
+        if fromTap { lastBuffer = now; mic.systemLevel = level }
         let loud = level > loudLevel
         switch state {
         case .armed:
@@ -713,7 +801,9 @@ final class Listener {
             // The words were transcribed as they arrived; just settle the ending.
             // If that never worked, the saved recording is transcribed instead.
             self.live = nil
+            finishing = live
             live.finish { text in
+                if self.finishing === live { self.finishing = nil }
                 guard id == self.processingID, self.state == .processing else { return }
                 if let text = text {
                     self.processingFile = nil

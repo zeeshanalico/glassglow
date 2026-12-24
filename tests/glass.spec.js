@@ -349,3 +349,16 @@ test('zen: an input box the page leaves mid-window is moved to the bottom edge',
   await page.evaluate(() => window.__glass.setZen(false));
   expect(await page.evaluate(() => document.querySelector('form').style.transform)).toBe('');
 });
+
+test('the page tells the app which cursor it wants under the mouse', async ({ page }) => {
+  await open(page);
+  await painted(page);
+  await page.addStyleTag({ content: '.pill { cursor: pointer; }' });
+  const cursors = async () => (await sent(page)).filter((m) => m.cursor).map((m) => m.cursor);
+  await page.locator('.pill').hover();
+  await expect.poll(async () => (await cursors()).at(-1)).toBe('pointer');
+  await page.locator('textarea').hover();
+  await expect.poll(async () => (await cursors()).at(-1)).toBe('text');
+  await page.mouse.move(5, 300);
+  await expect.poll(async () => (await cursors()).at(-1)).toBe('auto');
+});

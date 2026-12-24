@@ -132,6 +132,9 @@ They check the clear backgrounds, message bubbles, input box, opacity slider,
 zen mode, text colour and the sidebar toggle in signed-in, signed-out and wide layouts. The
 native parts (title-bar buttons, blur, recording) are not covered by them.
 
+Run them with the display awake and unlocked: the mouse tests stall while the
+screen is asleep.
+
 ## Troubleshooting
 
 - **A part of the page turned solid or dark.** ChatGPT changes its page often.
