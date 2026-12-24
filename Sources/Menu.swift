@@ -13,6 +13,15 @@ extension AppDelegate {
 
         let app = NSMenu()
         app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        // Shown only when there is something to say.
+        updateItem = app.addItem(withTitle: "An Update Is Available…", action: #selector(openDownloadPage), keyEquivalent: "")
+        updateItem?.isHidden = true
+        healthItem = app.addItem(withTitle: "The Page Has Changed", action: #selector(copyDiagnostics), keyEquivalent: "")
+        healthItem?.isHidden = true
+        healthItem?.toolTip = "Click to copy diagnostics"
+        app.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesNow), keyEquivalent: "")
+        autoUpdateItem = app.addItem(withTitle: "Check for Updates Automatically", action: #selector(toggleAutoUpdateCheck), keyEquivalent: "")
+        autoUpdateItem?.state = checksAutomatically ? .on : .off
         app.addItem(.separator())
         loginItem = app.addItem(withTitle: "Open at Login", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
         // Installing an update can drop the login item; put it back if it was wanted.

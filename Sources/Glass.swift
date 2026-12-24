@@ -192,7 +192,7 @@ let glassScript = #"""
           'display:block !important;height:auto !important;min-height:0 !important}' +
           '[data-glass-gcell="text"] *{margin:0 !important;min-height:0 !important;max-width:none !important;' +
           '-webkit-mask-image:none !important;mask-image:none !important}' +
-          '[data-glass-gcell="text"] > :not(:has(textarea)){display:none !important}' +
+          '[data-glass-gcell="text"] > :not(textarea):not(:has(textarea)){display:none !important}' +
           '[data-glass-gcell="text"] textarea{width:100% !important}' +
           '[data-glass-gcell="keep"]{flex:none !important;display:flex !important;align-items:center !important;margin:0 !important;padding:0 !important}' +
           (G.topInset > 0
@@ -1261,7 +1261,32 @@ let glassScript = #"""
     return 'started';
   };
 
+  // Is the page still the one this script was written for? ChatGPT and Google
+  // change without notice; when a piece this script leans on is gone, the app
+  // says so instead of quietly looking wrong. Only a chat page that has had
+  // time to settle is judged ("checked"); sign-in and other pages are not.
+  G.health = () => {
+    const chat = SITE === 'google' ? /[?&]udm=50(&|$)/.test(location.search)
+      : /^\/($|c\/|g\/)/.test(location.pathname);
+    const veiled = document.documentElement.hasAttribute('data-glass-veil');
+    const missing = [];
+    if (chat && !document.hidden) {
+      const input = inputBox();
+      if (!input || !input.offsetWidth) missing.push('input box');
+      else {
+        if (!labelled(DICTATE.start) && !labelled(DICTATE.stop) && !labelled(DICTATE.finishAndSend) && !inputText()) missing.push('microphone button');
+        if (G.zen && zenHere()) {
+          const strip = document.querySelector(SITE === 'google' ? '[data-glass-gdock]' : 'form[data-glass-strip]');
+          if (veiled || !strip || strip.getBoundingClientRect().bottom < innerHeight - 12) missing.push('zen layout');
+        }
+      }
+      if (!treated.size) missing.push('glass styling');
+      if (G.lastError) missing.push('page script');
+    }
+    return JSON.stringify({ site: SITE, checked: chat && !document.hidden, missing, error: G.lastError || null });
+  };
   G.stats = () => JSON.stringify({
+    health: JSON.parse(G.health()),
     treated: treated.size,
     body: document.body && document.body.style.backgroundColor,
     html: getComputedStyle(document.documentElement).backgroundColor,

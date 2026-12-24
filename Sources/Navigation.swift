@@ -140,6 +140,7 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === self.webView else { return }
         arrivePage()
+        scheduleHealthCheck()
         debugAfterLoad()
     }
 

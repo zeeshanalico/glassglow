@@ -1058,3 +1058,69 @@ test.describe('animations', () => {
     expect(durations).toEqual([]);
   });
 });
+
+test.describe('self-check: has the page changed?', () => {
+  const health = (page) => page.evaluate(() => JSON.parse(window.__glass.health()));
+  const settle = (page) => page.waitForFunction(() => !document.documentElement.hasAttribute('data-glass-veil'), null, { timeout: 4000 });
+
+  for (const fixture of ['signedIn', 'signedOut', 'wide', 'late']) {
+    for (const zen of [false, true]) {
+      test(`a normal ChatGPT page passes (${fixture}, zen ${zen})`, async ({ page }) => {
+        await open(page, { fixture, zen });
+        await settle(page);
+        await expect.poll(() => health(page), { timeout: 5000 }).toMatchObject({ checked: true, missing: [] });
+      });
+    }
+  }
+
+  for (const zen of [false, true]) {
+    test(`a normal Google AI Mode page passes (zen ${zen})`, async ({ page }) => {
+      await open(page, { fixture: 'google', url: 'https://www.google.com/search?udm=50', zen });
+      await settle(page);
+      await expect.poll(() => health(page), { timeout: 5000 }).toMatchObject({ checked: true, missing: [] });
+    });
+  }
+
+  test('a page whose input box is gone is reported', async ({ page }) => {
+    await open(page, { fixture: 'noInput', zen: true });
+    await settle(page);
+    expect((await health(page)).missing).toContain('input box');
+  });
+
+  test('a missing microphone button is reported', async ({ page }) => {
+    await open(page, { zen: true });
+    await settle(page);
+    await page.evaluate(() => document.querySelectorAll('[aria-label="Dictate"]').forEach((b) => b.remove()));
+    expect((await health(page)).missing).toEqual(['microphone button']);
+  });
+
+  test('a microphone that is only busy (dictating) is not reported', async ({ page }) => {
+    await open(page, { zen: true });
+    await settle(page);
+    await page.evaluate(() => document.querySelector('[aria-label="Dictate"]').setAttribute('aria-label', 'Stop dictation'));
+    expect((await health(page)).missing).toEqual([]);
+  });
+
+  test('zen that could not arrange the input is reported', async ({ page }) => {
+    await open(page, { zen: true });
+    await settle(page);
+    await page.evaluate(() => {
+      const form = document.querySelector('form[data-glass-strip]');
+      form.removeAttribute('data-glass-strip');
+    });
+    expect((await health(page)).missing).toContain('zen layout');
+  });
+
+  test('pages that are not a chat are not judged', async ({ page }) => {
+    await open(page, { fixture: 'noInput', url: 'https://chatgpt.com/auth/login' });
+    expect(await health(page)).toMatchObject({ checked: false, missing: [] });
+    await open(page, { fixture: 'google', url: 'https://www.google.com/search?q=cats' });
+    expect(await health(page)).toMatchObject({ checked: false, missing: [] });
+  });
+
+  test('the report is part of Copy Diagnostics', async ({ page }) => {
+    await open(page);
+    const stats = await page.evaluate(() => JSON.parse(window.__glass.stats()));
+    expect(stats.health).toMatchObject({ site: 'chatgpt', checked: true });
+  });
+});

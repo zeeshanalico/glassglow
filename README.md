@@ -19,6 +19,7 @@ you sign in there yourself.
 - Control+Option+Space shows or hides the window from any app
 - ChatGPT or Google's AI Mode in the same window: switch with the arrows button in the title bar or Cmd+Shift+G
 - Open at Login (in the Glassglow menu), so the shortcut is always ready
+- Tells you when ChatGPT or Google has changed under it, and when a newer Glassglow is out
 - Hide from Screen Sharing (Window menu): the window is left out of screenshots,
   recordings and screen sharing while you still see it
 
@@ -88,6 +89,20 @@ The six buttons at the top right of the window:
 | Record | Starts recording; press again to stop and add the text to the chat. While it is transcribing, pressing it cancels | Ctrl+Option+R |
 
 **Speak a prompt from anywhere: Ctrl+Option+D.** The first press brings Glassglow forward and starts the page's own dictation (the microphone in the input box). Press it again to finish and send what you said. It is also in the Listen menu as *Dictate, Then Send*.
+
+**When ChatGPT or Google changes.** Both sites change without notice, and a change
+can break the glass styling or zen mode. A few seconds after a chat page loads,
+Glassglow checks that the pieces it depends on are still there (the input box, the
+microphone button, the zen layout, its own styling). If one is missing twice in a
+row it says so once ("ChatGPT seems to have changed…"), adds a line to the Glassglow
+menu that copies diagnostics, and looks for an update. It catches missing pieces,
+not every visual change.
+
+**Updates.** Once a day Glassglow asks GitHub for the latest release, and offers it
+when it is newer than the one you have: Download opens the release page in your
+browser. Nothing is downloaded or installed by the app itself, and nothing about
+you is sent. *Check for Updates…* and the *Check for Updates Automatically* switch
+are in the Glassglow menu.
 
 **Motion.** Switching zen mode, switching between ChatGPT and Google, starting a
 new chat and showing or hiding the window with the shortcut all fade rather than

@@ -154,6 +154,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var liveSessionShown = 0
     var liveBusy = false
     var pageLeft = 0
+    var healthTurn = 0
+    var warnedAbout = Set<String>()
+    var healthItem: NSMenuItem?
+    var updateItem: NSMenuItem?
+    var autoUpdateItem: NSMenuItem?
+    var updateURL: URL?
+    var updateCheckRunning = false
+    var updateAlertShowing = false
+    var pendingUpdate: (String, String?)?
     var zenTurn = 0
     var windowTurn = 0
     var privateItem: NSMenuItem?
@@ -230,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         setUpListener()
         watchCursor()
         registerHotKey()
+        startUpdateChecks()
         let start = environment["GLASS_DEBUG_URL"].flatMap(URL.init(string:)) ?? homeURL
         webView.load(URLRequest(url: start))
         window.makeKeyAndOrderFront(nil)
