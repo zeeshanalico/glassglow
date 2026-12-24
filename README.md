@@ -113,12 +113,33 @@ With *Reduce motion* on in System Settings, all of it is instant.
 window the buttons fill the bar, so they are handles as well: press a button and
 move to drag the window; press and release in place to click it.
 
-**Hide from Screen Sharing: Shift+Cmd+H** (Window menu). With it on, macOS leaves
-Glassglow's windows out of screenshots, screen recordings and screen sharing;
-viewers see whatever is behind it. It is off until you turn it on and stays on
-across restarts. Checked on macOS 26 with the system screenshot tool and
-ScreenCaptureKit; try it once in your own meeting app before relying on it. The
-Dock icon and the app's name in the menu bar still show in a full-screen share.
+**Hide from Screen Sharing (Best Effort): Shift+Cmd+H** (Window menu). With it on,
+Glassglow asks macOS to leave its windows out of screenshots, screen recordings
+and screen sharing; viewers see whatever is behind it. Every window is covered:
+the main one, the opacity popover, menus, and the icons' tooltips are switched
+off. It is off until you turn it on and stays on across restarts.
+
+It is *best effort* because Apple offers no guaranteed way to stay out of a
+capture, and reports differ between Macs and capture tools. On the Mac it was
+built on (macOS 26) still screenshots and a live ScreenCaptureKit stream both left
+the window out; a menu can show for a few hundredths of a second as it opens.
+Zoom, Teams, Meet and QuickTime were not tested, so try it in your own meeting
+app, watched from a second device, before relying on it. The Dock icon and the
+app's name in the menu bar still show in a full-screen share.
+
+To test a live stream yourself (the terminal needs Screen Recording permission):
+
+```bash
+swiftc -O tools/sharetest.swift -o /tmp/sharetest && /tmp/sharetest
+```
+
+**Hide Window While Screen Is Captured** (Window menu, off by default). This one
+does not depend on the capturing app: when macOS shows its recording indicator,
+Glassglow takes its window off the screen, and puts it back a few seconds after
+the capture ends. Bring it back yourself at any time with Control+Option+Space.
+Two limits: the same indicator lights for the microphone, so while a microphone
+is in use (a call) only Zoom's own sharing helper is recognised; and the window
+is on screen for about two seconds after a capture starts.
 
 ### All shortcuts
 
@@ -151,7 +172,7 @@ Everything is also in the menu bar:
   - *Record Automatically When Sound Plays*
   - *Stop When I Speak*
   - *Send Automatically*
-- **Window** – Show or Hide Glassglow, Hide from Screen Sharing
+- **Window** – Show or Hide Glassglow, Hide from Screen Sharing (Best Effort), Hide Window While Screen Is Captured
 
 While recording, the words are typed into the input box as they are heard and
 corrected as the transcriber settles on them. Anything already in the box stays

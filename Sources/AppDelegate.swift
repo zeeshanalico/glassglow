@@ -155,6 +155,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var liveBusy = false
     var pageLeft = 0
     var healthTurn = 0
+    var tips: [ObjectIdentifier: (NSButton, String)] = [:]
+    var shareItem: NSMenuItem?
+    var captureReadings = 0
+    var captureSeen = false
+    var hidForCapture = false
     var warnedAbout = Set<String>()
     var healthItem: NSMenuItem?
     var updateItem: NSMenuItem?
@@ -234,12 +239,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     func applicationDidFinishLaunching(_ notification: Notification) {
         sweepOldRecordings()
         sidebarHidden = true // every launch starts in the clean, sidebar-less layout
+        hideWindowsFromSharing = hiddenFromSharing // before the first window exists
         buildWindow()
         buildMenu()
         setUpListener()
         watchCursor()
         registerHotKey()
         startUpdateChecks()
+        startPrivacy()
+        debugPopMenu()
         let start = environment["GLASS_DEBUG_URL"].flatMap(URL.init(string:)) ?? homeURL
         webView.load(URLRequest(url: start))
         window.makeKeyAndOrderFront(nil)
@@ -518,8 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         button.imagePosition = .imageOnly
         button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
         button.contentTintColor = .secondaryLabelColor
-        button.toolTip = help
-        button.setAccessibilityLabel(help)
+        setTip(button, help)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.widthAnchor.constraint(equalToConstant: 24).isActive = true
         button.heightAnchor.constraint(equalToConstant: 22).isActive = true
@@ -527,7 +534,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
 
     func setSymbol(_ button: NSButton, _ symbol: String, tint: NSColor) {
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.toolTip)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tips[ObjectIdentifier(button)]?.1)
         button.contentTintColor = tint
     }
 
@@ -545,7 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     func refreshButtons() {
         let mode = textMode
-        textButton.toolTip = "Text colour: " + textModeNames[mode] + " (click to change)"
+        setTip(textButton, "Text colour: " + textModeNames[mode] + " (click to change)")
         textButton.contentTintColor = [NSColor.secondaryLabelColor, .white, .black, .controlAccentColor][mode]
         for item in textItems { item.state = item.tag == mode ? .on : .off }
         setSymbol(zenButton, zen ? "leaf.fill" : "leaf", tint: zen ? .controlAccentColor : .secondaryLabelColor)

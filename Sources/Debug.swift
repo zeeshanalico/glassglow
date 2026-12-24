@@ -5,6 +5,16 @@ import WebKit
 // variable (GLASS_DEBUG_*, GLASS_TEST_*); a normal launch never reaches them.
 
 extension AppDelegate {
+    /// A test copy can open a menu by itself, so a capture test can look at it.
+    func debugPopMenu() {
+        guard let wait = Double(environment["GLASS_DEBUG_POPMENU"] ?? "") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self = self, let view = self.window.contentView, let menu = NSApp.mainMenu?.item(withTitle: "View")?.submenu else { return }
+            dlog("popping a menu")
+            menu.popUp(positioning: nil, at: NSPoint(x: 40, y: view.bounds.height - 60), in: view)
+        }
+    }
+
     /// Logs which cursor is showing and why, whenever that changes.
     func debugWatchCursor() {
         var last = ""

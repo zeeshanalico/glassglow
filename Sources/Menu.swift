@@ -115,8 +115,12 @@ extension AppDelegate {
         let toggle = win.addItem(withTitle: "Show or Hide \(appName)", action: #selector(toggleWindow), keyEquivalent: " ")
         toggle.keyEquivalentModifierMask = [.control, .option]
         win.addItem(.separator())
-        privateItem = win.addItem(withTitle: "Hide from Screen Sharing", action: #selector(togglePrivate), keyEquivalent: "h")
+        privateItem = win.addItem(withTitle: "Hide from Screen Sharing (Best Effort)", action: #selector(togglePrivate), keyEquivalent: "h")
         privateItem?.keyEquivalentModifierMask = [.command, .shift]
+        privateItem?.toolTip = "Asks macOS to leave Glassglow out of screenshots, recordings and shares. Some capture tools ignore the request: try it in your meeting app first."
+        shareItem = win.addItem(withTitle: "Hide Window While Screen Is Captured", action: #selector(toggleHideWhileShared), keyEquivalent: "")
+        shareItem?.toolTip = "Takes the window off screen when a recording or share starts, and puts it back when it ends."
+        shareItem?.state = hidesWhileShared ? .on : .off
         applyPrivacy()
         main.addItem(submenu(win, title: "Window"))
         NSApp.windowsMenu = win
@@ -305,13 +309,15 @@ extension AppDelegate {
     @objc func togglePrivate() {
         defaults.set(!defaults.bool(forKey: "hideFromSharing"), forKey: "hideFromSharing")
         applyPrivacy()
-        flash(hiddenFromSharing ? "Hidden from screen sharing" : "Visible in screen sharing", seconds: 2.5)
+        flash(hiddenFromSharing ? "Hidden from screen sharing (best effort: check in your meeting app)" : "Visible in screen sharing", seconds: 3.5)
     }
 
     func applyPrivacy() {
         privateItem?.state = hiddenFromSharing ? .on : .off
         // Every window of the app: the main one, the look popover, menus' helpers.
+        hideWindowsFromSharing = hiddenFromSharing
         for w in NSApp.windows { w.sharingType = hiddenFromSharing ? .none : .readOnly }
+        applyTips()
     }
 
     /// Flips between ChatGPT and Google's AI Mode and opens the chosen one.
@@ -325,7 +331,7 @@ extension AppDelegate {
     /// The switch's wording follows the assistant that is showing.
     func refreshProvider() {
         providerItem?.title = usingGoogle ? "Switch to ChatGPT" : "Switch to Google"
-        providerButton?.toolTip = usingGoogle ? "Showing Google. Click for ChatGPT" : "Showing ChatGPT. Click for Google"
+        setTip(providerButton, usingGoogle ? "Showing Google. Click for ChatGPT" : "Showing ChatGPT. Click for Google")
     }
 
     @objc func copyDiagnostics() {
