@@ -557,6 +557,19 @@ test.describe('Google AI Mode', () => {
     expect(await page.locator('.cards[data-glass-bubble], .icons2 [data-glass-bubble]').count()).toBe(0);
   });
 
+  test('a coloured chip that later plays in the bubble\'s place is cleared too', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: false });
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    await page.evaluate(() => {
+      const chip = document.createElement('div');
+      chip.className = 'chip';
+      chip.style.cssText = 'position:absolute;inset:0;border-radius:4px';
+      chip.style.setProperty('background-color', 'rgb(68, 45, 176)', 'important');
+      document.querySelector('.fresh').appendChild(chip);
+    });
+    await expect.poll(() => backgroundAlpha(page, '.fresh .chip')).toBe(0);
+  });
+
   test("your own message has no bubble or outline", async ({ page }) => {
     await open(page, { ...GOOGLE, zen: false });
     await page.waitForSelector('.said[data-glass-bubble]');

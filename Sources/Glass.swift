@@ -856,6 +856,16 @@ let glassScript = #"""
           learnBubble(el);
         }
       }
+      // Anything tinted that later appears in a bubble's place (Google plays a
+      // coloured chip over a greeting for half a second) goes the same way.
+      for (const b of main ? main.querySelectorAll('[data-glass-bubble]') : []) {
+        const box = b.parentElement;
+        if (!box || box === main || box.offsetHeight > 200) continue;
+        for (const el of box.querySelectorAll('div, span')) {
+          if (el.hasAttribute('data-glass-bubble') || !el.offsetWidth || el.closest('button, a, [role="button"]')) continue;
+          if (alphaOf(getComputedStyle(el).backgroundColor) > 0.05) el.setAttribute('data-glass-bubble', 'near');
+        }
+      }
     } catch (e) { G.lastError = 'google bubble shape: ' + e; }
     // By Google's own label, where there is one (a hidden "You said:" heading).
     try {
