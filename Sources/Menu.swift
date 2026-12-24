@@ -1,0 +1,261 @@
+import Cocoa
+import WebKit
+import ServiceManagement
+import Carbon.HIToolbox
+
+// The menu bar, and what its items and the title-bar buttons do.
+
+extension AppDelegate {
+    // MARK: Menu
+
+    func buildMenu() {
+        let main = NSMenu()
+
+        let app = NSMenu()
+        app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        loginItem = app.addItem(withTitle: "Open at Login", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
+        // Installing an update can drop the login item; put it back if it was wanted.
+        if defaults.bool(forKey: "openAtLogin"), SMAppService.mainApp.status != .enabled {
+            try? SMAppService.mainApp.register()
+        }
+        loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        dlog("login item status at launch:", SMAppService.mainApp.status.rawValue)
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        others.keyEquivalentModifierMask = [.command, .option]
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(submenu(app, title: appName))
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(submenu(edit, title: "Edit"))
+
+        let view = NSMenu(title: "View")
+        let label = view.addItem(withTitle: "Background Opacity", action: nil, keyEquivalent: "")
+        label.isEnabled = false
+        view.addItem(sliderItem(value: glassPercent, max: 100, action: #selector(opacityChanged(_:))))
+        let blurLabel = view.addItem(withTitle: "Blur", action: nil, keyEquivalent: "")
+        blurLabel.isEnabled = false
+        view.addItem(sliderItem(value: blurRadius, max: 60, action: #selector(blurChanged(_:))))
+        let styleMenu = NSMenu(title: "Glass Style")
+        for (i, name) in ["Frosted (fixed)", "Liquid Glass", "Clear Liquid Glass", "Adjustable Blur"].enumerated() {
+            let item = styleMenu.addItem(withTitle: name, action: #selector(chooseStyle(_:)), keyEquivalent: "")
+            item.tag = i
+            item.state = i == glassStyle ? .on : .off
+            styleItems.append(item)
+        }
+        view.addItem(submenu(styleMenu, title: "Glass Style"))
+        view.addItem(.separator())
+        sidebarItem = view.addItem(withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
+        sidebarItem.keyEquivalentModifierMask = [.command, .shift]
+        let textMenu = NSMenu()
+        for (index, name) in textModeNames.enumerated() {
+            let item = textMenu.addItem(withTitle: name, action: #selector(chooseTextMode(_:)), keyEquivalent: "")
+            item.tag = index
+            textItems.append(item)
+        }
+        let textParent = view.addItem(withTitle: "Text Colour", action: nil, keyEquivalent: "")
+        textParent.submenu = textMenu
+        providerItem = view.addItem(withTitle: "", action: #selector(switchProvider), keyEquivalent: "g")
+        providerItem?.keyEquivalentModifierMask = [.command, .shift]
+        refreshProvider()
+        zenItem = view.addItem(withTitle: "Zen Mode", action: #selector(toggleZen), keyEquivalent: "z")
+        zenItem.keyEquivalentModifierMask = [.command, .control]
+        zenItem.state = zen ? .on : .off
+        applySidebar()
+        view.addItem(.separator())
+        view.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n")
+        view.addItem(withTitle: "Reload", action: #selector(reloadPage), keyEquivalent: "r")
+        view.addItem(withTitle: "Copy Diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "")
+        view.addItem(withTitle: "Back", action: #selector(goBack), keyEquivalent: "[")
+        view.addItem(withTitle: "Forward", action: #selector(goForward), keyEquivalent: "]")
+        view.addItem(.separator())
+        view.addItem(withTitle: "Text Size 100%", action: #selector(zoomReset), keyEquivalent: "0")
+        view.addItem(withTitle: "Larger Text", action: #selector(zoomIn), keyEquivalent: "+")
+        view.addItem(withTitle: "Smaller Text", action: #selector(zoomOut), keyEquivalent: "-")
+        main.addItem(submenu(view, title: "View"))
+
+        let listen = NSMenu(title: "Listen")
+        listenItem = listen.addItem(withTitle: "Start Recording", action: #selector(toggleListening), keyEquivalent: "r")
+        listenItem.keyEquivalentModifierMask = [.control, .option]
+        let discard = listen.addItem(withTitle: "Discard Recording", action: #selector(cancelListening), keyEquivalent: "\u{8}")
+        discard.keyEquivalentModifierMask = [.control, .option]
+        listen.addItem(.separator())
+        autoListenItem = listen.addItem(withTitle: "Record Automatically When Sound Plays", action: #selector(toggleAutoListen), keyEquivalent: "")
+        voiceStopItem = listen.addItem(withTitle: "Stop When I Speak", action: #selector(toggleVoiceStop), keyEquivalent: "")
+        autoSendItem = listen.addItem(withTitle: "Send Automatically", action: #selector(toggleAutoSend), keyEquivalent: "")
+        main.addItem(submenu(listen, title: "Listen"))
+
+        let win = NSMenu(title: "Window")
+        win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        win.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        win.addItem(.separator())
+        let toggle = win.addItem(withTitle: "Show or Hide \(appName)", action: #selector(toggleWindow), keyEquivalent: " ")
+        toggle.keyEquivalentModifierMask = [.control, .option]
+        main.addItem(submenu(win, title: "Window"))
+        NSApp.windowsMenu = win
+
+        NSApp.mainMenu = main
+    }
+
+    func submenu(_ menu: NSMenu, title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
+    }
+
+    func sliderItem(value: Double, max: Double, action: Selector) -> NSMenuItem {
+        let slider = NSSlider(value: value, minValue: 0, maxValue: max, target: self, action: action)
+        slider.isContinuous = true
+        slider.frame = NSRect(x: 20, y: 4, width: 190, height: 24)
+        menuSliders[action] = slider
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 230, height: 32))
+        box.addSubview(slider)
+        let item = NSMenuItem()
+        item.view = box
+        return item
+    }
+
+    // MARK: Actions
+
+    @objc func opacityChanged(_ sender: NSSlider) {
+        glassPercent = sender.doubleValue.rounded()
+        if let other = menuSliders[#selector(opacityChanged(_:))], other !== sender { other.doubleValue = glassPercent }
+        page("setAlpha(\(Int(glassPercent)))")
+        settingsChanged()
+    }
+
+    @objc func blurChanged(_ sender: NSSlider) {
+        blurRadius = sender.doubleValue.rounded()
+        if let other = menuSliders[#selector(blurChanged(_:))], other !== sender { other.doubleValue = blurRadius }
+        if glassStyle == 3, backdrop == nil {
+            // Already the adjustable style: only the radius moves while dragging.
+            CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), window.windowNumber, Int(blurRadius))
+            return
+        }
+        glassStyle = 3
+        applyGlassStyle()
+    }
+
+    @objc func chooseStyle(_ sender: NSMenuItem) {
+        glassStyle = sender.tag
+        applyGlassStyle()
+    }
+
+    @objc func toggleSidebar() {
+        webView.evaluateJavaScript("window.__glass ? window.__glass.toggleSidebar() : true") { result, _ in
+            self.sidebarHidden = (result as? Bool) ?? true
+            self.applySidebar()
+            self.settingsChanged()
+        }
+    }
+
+    @objc func toggleZen() {
+        zen.toggle()
+        zenItem.state = zen ? .on : .off
+        refreshButtons()
+        // The page first, then the window around it (which also installs the
+        // script with the new setting for the next page).
+        page("setZen(\(zen))")
+        applyZenLayout()
+    }
+
+    @objc func newChat() { webView.load(URLRequest(url: homeURL)) }
+    @objc func reloadPage() { webView.reload() }
+    @objc func goBack() { webView.goBack() }
+    @objc func goForward() { webView.goForward() }
+    func setZoom(_ value: CGFloat) {
+        let zoom = (min(max(value, 0.4), 3) * 100).rounded() / 100
+        defaults.set(Double(zoom), forKey: "textZoom")
+        webView.pageZoom = zoom
+        applyZenLayout()
+        applySidebar()
+    }
+    @objc func zoomReset() { setZoom(1) }
+    @objc func zoomIn() { setZoom(webView.pageZoom + 0.1) }
+    @objc func zoomOut() { setZoom(webView.pageZoom - 0.1) }
+
+    @objc func toggleWindow() {
+        if NSApp.isActive && window.isVisible && window.isKeyWindow {
+            NSApp.hide(nil)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// Adds or removes the app from the Mac's login items (System Settings ›
+    /// General › Login Items shows the same switch).
+    @objc func toggleOpenAtLogin() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled { try service.unregister() } else { try service.register() }
+        } catch {
+            statusLabel.stringValue = "Could not change Open at Login: \(error.localizedDescription)"
+        }
+        defaults.set(service.status == .enabled, forKey: "openAtLogin")
+        loginItem?.state = service.status == .enabled ? .on : .off
+        dlog("login item status:", service.status.rawValue)
+    }
+
+    /// Flips between ChatGPT and Google's AI Mode and opens the chosen one.
+    @objc func switchProvider() {
+        defaults.set(usingGoogle ? "chatgpt" : "google", forKey: "provider")
+        refreshProvider()
+        flash(providerName, seconds: 1.5)
+        webView.load(URLRequest(url: homeURL))
+    }
+
+    /// The switch's wording follows the assistant that is showing.
+    func refreshProvider() {
+        providerItem?.title = usingGoogle ? "Switch to ChatGPT" : "Switch to Google"
+        providerButton?.toolTip = usingGoogle ? "Showing Google. Click for ChatGPT" : "Showing ChatGPT. Click for Google"
+    }
+
+    @objc func copyDiagnostics() {
+        webView.evaluateJavaScript("window.__glass ? window.__glass.stats() : 'no glass script'") { result, error in
+            let page = (result as? String) ?? String(describing: error ?? "nil" as Any)
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let text = "Glassglow \(version) zen=\(self.zen) fullZen=\(self.fullZen) sidebarOpen=\(self.sidebarOpen) headerKept=\(self.headerKept) style=\(self.glassStyle)\n\(page)"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            self.statusLabel.stringValue = "Diagnostics copied; paste them to whoever is helping"
+        }
+    }
+
+    // MARK: Global hotkey (Control+Option+Space)
+
+    func registerHotKey() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var key = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
+            let which = key.id
+            DispatchQueue.main.async {
+                guard let app = NSApp.delegate as? AppDelegate else { return }
+                if which == 2 { app.toggleListening() } else { app.toggleWindow() }
+            }
+            return noErr
+        }, 1, &spec, nil, nil)
+        let id = EventHotKeyID(signature: OSType(0x474C_4153), id: 1)
+        let status = RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey), id,
+                                         GetApplicationEventTarget(), 0, &hotKeyRef)
+        if status != noErr { NSLog("Glassglow: could not register the global hotkey (%d)", status) }
+        // Control+Option+R starts and stops a recording from any app.
+        var recordRef: EventHotKeyRef?
+        let recordID = EventHotKeyID(signature: OSType(0x474C_4153), id: 2)
+        RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(controlKey | optionKey), recordID,
+                            GetApplicationEventTarget(), 0, &recordRef)
+    }
+}

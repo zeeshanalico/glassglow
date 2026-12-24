@@ -415,3 +415,127 @@ test('the input hint carries the app name, other hints are left alone', async ({
   expect(hints[0]).toContain('Ask Glassglow');
   expect(hints[1]).toContain('Describe an image');
 });
+
+test('zen: a button the page adds while you type never shows, not even for a moment', async ({ page }) => {
+  await open(page, { zen: true });
+  await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+  // Measured in the same breath as the button is added, before any timer can run.
+  const widths = await page.evaluate(() => {
+    const add = (label, testid) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = 'x';
+      if (label) b.setAttribute('aria-label', label);
+      if (testid) b.setAttribute('data-testid', testid);
+      document.querySelector('form .trail').appendChild(b);
+      return b.offsetWidth;
+    };
+    return {
+      send: add('Send prompt', 'send-button'), voice: add('Start Voice'), model: add(null, 'model-switcher'),
+      stop: add('Stop streaming', 'stop-button'), dictate: add('Dictate button'),
+    };
+  });
+  expect(widths.send).toBe(0);
+  expect(widths.voice).toBe(0);
+  expect(widths.model).toBe(0);
+  expect(widths.stop).toBeGreaterThan(0);
+  expect(widths.dictate).toBeGreaterThan(0);
+  // Outside zen they are all back.
+  await page.evaluate(() => window.__glass.setZen(false));
+  await expect(page.locator('form button[aria-label="Send prompt"]')).toBeVisible();
+});
+
+test.describe('switching and loading', () => {
+  const veiled = (page) => page.evaluate(() => document.documentElement.hasAttribute('data-glass-veil'));
+
+  test('zen: the stand-in input box of a loading page is arranged straight away', async ({ page }) => {
+    await open(page, { fixture: 'late', zen: true });
+    await page.waitForSelector('#shell .body[data-glass-strip]', { state: 'attached', timeout: 400 });
+    expect(await veiled(page)).toBe(false);
+    const box = await page.locator('#shell .body').boundingBox();
+    expect(Math.round(box.y + box.height)).toBe(page.viewportSize().height);
+    expect(Math.round(box.width)).toBe(page.viewportSize().width);
+    await expect(page.locator('#shell button[aria-label="Dictate"]')).toBeVisible();
+    await expect(page.locator('#shell button[aria-label="Add files and more"]')).toBeHidden();
+    await expect(page.locator('#shell button[aria-label="Loading voice"]')).toBeHidden();
+    await expect(page.locator('#shell textarea')).toHaveAttribute('placeholder', 'Ask Glassglow');
+    // The real form takes over when it arrives, and sits in the same place.
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    expect(await page.locator('[data-glass-strip]').count()).toBe(1);
+    await expect.poll(async () => {
+      const f = await page.locator('form').boundingBox();
+      return Math.round(f.y + f.height);
+    }).toBe(page.viewportSize().height);
+  });
+
+  test('zen: a page whose input box comes later stays unseen until it is arranged', async ({ page }) => {
+    await open(page, { fixture: 'google', url: 'https://www.google.com/search?udm=50', zen: true });
+    expect(await veiled(page)).toBe(true);
+    expect(await page.evaluate(() => getComputedStyle(document.body).opacity)).toBe('0');
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-glass-veil'));
+    expect(await page.locator('[data-glass-gdock]').count()).toBe(1);
+  });
+
+  test('zen: the real input box is arranged as soon as the page builds it', async ({ page }) => {
+    await open(page, { fixture: 'late', zen: true });
+    await page.waitForSelector('form', { state: 'attached' });
+    const t0 = Date.now();
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    expect(Date.now() - t0).toBeLessThan(250);
+  });
+
+  test('zen: a page with no input box is shown anyway', async ({ page }) => {
+    await open(page, { fixture: 'noInput', zen: true });
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-glass-veil'), null, { timeout: 2000 });
+    expect(await page.evaluate(() => getComputedStyle(document.body).opacity)).toBe('1');
+  });
+
+  test('outside zen nothing is hidden while the page loads', async ({ page }) => {
+    await open(page, { fixture: 'late', zen: false });
+    expect(await veiled(page)).toBe(false);
+  });
+});
+
+test.describe('Google AI Mode', () => {
+  const GOOGLE = { fixture: 'google', url: 'https://www.google.com/search?udm=50' };
+  const shown = (page, sel) => page.evaluate((s) => {
+    const el = document.querySelector(s);
+    return !!el && el.offsetWidth > 0 && el.offsetHeight > 0;
+  }, sel);
+
+  test('zen: only the conversation and a one-line input strip with the microphone', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await page.waitForSelector('[data-glass-gdock]', { state: 'attached' });
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-glass-veil'));
+    for (const gone of ['header', '#sfooter', 'button[aria-label="Copy text"]', 'button[aria-label^="Add files"]', 'button[aria-label="Send"]']) {
+      expect(await shown(page, gone), gone).toBe(false);
+    }
+    expect(await shown(page, 'button[aria-label="Microphone"]')).toBe(true);
+    const dock = await page.locator('.dock').boundingBox();
+    const view = page.viewportSize();
+    expect(Math.round(dock.x)).toBe(0);
+    expect(Math.round(dock.width)).toBe(view.width);
+    expect(Math.round(dock.y + dock.height)).toBe(view.height);
+    expect(dock.height).toBeLessThan(60);
+    await expect(page.locator('textarea')).toHaveAttribute('placeholder', 'Ask Glassglow');
+  });
+
+  test('zen off puts everything back', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await page.waitForSelector('[data-glass-gdock]', { state: 'attached' });
+    await page.evaluate(() => window.__glass.setZen(false));
+    expect(await page.locator('[data-glass-gdock],[data-glass-ggrid],[data-glass-gcell],[data-glass-zenhide],[data-glass-actions]').count()).toBe(0);
+    for (const back of ['header', 'button[aria-label="Copy text"]', 'button[aria-label="Send"]']) {
+      expect(await shown(page, back), back).toBe(true);
+    }
+  });
+
+  test("your own message has no bubble or outline", async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: false });
+    await page.waitForSelector('.said[data-glass-bubble]');
+    // Also after the page sets the colour again on the element itself.
+    await page.waitForFunction(() => document.getElementById('said').style.backgroundColor !== '');
+    expect(await backgroundAlpha(page, '.said')).toBe(0);
+    expect(await page.evaluate(() => getComputedStyle(document.getElementById('said')).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
+  });
+});

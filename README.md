@@ -161,7 +161,12 @@ the address of the open chat but none of its text.
 
 ## Project layout
 
-- `Sources/main.swift` – window, title-bar buttons, menus, hotkeys, web view
+- `Sources/main.swift` – start-up, and which sites count as the assistant's own pages
+- `Sources/AppDelegate.swift` – window, title-bar buttons, glass and blur, cursor, panels
+- `Sources/Menu.swift` – menus, their actions, the ChatGPT/Google switch, hotkeys
+- `Sources/Navigation.swift` – page loads, popups, downloads, page dialogs
+- `Sources/ListenBridge.swift` – typing a recording's words into the input box
+- `Sources/Debug.swift` – development checks (only run when asked for by environment variable)
 - `Sources/Glass.swift` – the script injected into ChatGPT's page
 - `Sources/Listen.swift` – system-audio recording, auto-stop and transcription
 - `make_icon.swift` – draws the app icon
