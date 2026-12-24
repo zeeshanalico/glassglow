@@ -562,6 +562,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.webView === webView, message.frameInfo.isMainFrame, let body = message.body as? [String: Any]
         else { return }
+        // Development runs can flip zen from the page, to trace what a switch looks like.
+        if debugLog, body["debug"] as? String == "toggleZen" { return toggleZen() }
         if let name = body["cursor"] as? String {
             wantedCursor = cursor(named: name)
             dlog("cursor wanted:", name)

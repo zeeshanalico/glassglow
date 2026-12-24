@@ -121,6 +121,9 @@ let glassScript = #"""
           'height:auto !important;min-height:0 !important;padding:0 !important;margin:0 !important;display:block !important}' +
           '[data-glass-gflat],[data-glass-ggrid]{margin:0 !important;width:100% !important;max-width:none !important;min-height:0 !important;' +
           'height:auto !important;border-radius:0 !important;border:0 !important;box-shadow:none !important;outline:none !important}' +
+          // Google animates its input box whenever it moves; here it would slide
+          // into place for a third of a second each time zen is switched on.
+          '[data-glass-gdock],[data-glass-gflat],[data-glass-ggrid],[data-glass-gcell]{transition:none !important;animation:none !important}' +
           '[data-glass-gflat]{padding:0 !important}' +
           '[data-glass-ggrid]{display:flex !important;align-items:center !important;gap:4px !important;padding:6px 8px !important;box-sizing:border-box !important}' +
           '[data-glass-gcell="text"]{flex:1 1 auto !important;min-width:0 !important;margin:0 !important;padding:0 6px !important;' +

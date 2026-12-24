@@ -167,10 +167,30 @@ extension AppDelegate {
         zen.toggle()
         zenItem.state = zen ? .on : .off
         refreshButtons()
-        // The page first, then the window around it (which also installs the
-        // script with the new setting for the next page).
-        page("setZen(\(zen))")
-        applyZenLayout()
+        // The page and the window around it change in an order that never
+        // shows a half-switched state. (The window's part also installs the
+        // script with the new setting for the next page.)
+        if zen {
+            // Into zen: the page hides its top bar and makes room for the title
+            // bar first; only then does the page area grow up under it.
+            // Otherwise the top bar's icons slide up before they vanish.
+            let js = "window.__glass && (window.__glass.setZen(true), window.__glass.setTopInset(\(Int(topInset))))"
+            webView.evaluateJavaScript(js) { [weak self] _, _ in
+                // One more turn of the run loop, so the page has drawn the change.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    guard let self = self, self.zen else { return }
+                    self.applyZenLayout()
+                }
+            }
+        } else {
+            // Out of zen: the page area moves back below the title bar first,
+            // then the page brings its top bar back into the space that made.
+            applyZenLayout()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self = self, !self.zen else { return }
+                self.page("setZen(false)")
+            }
+        }
     }
 
     @objc func newChat() { webView.load(URLRequest(url: homeURL)) }
