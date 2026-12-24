@@ -739,7 +739,25 @@ let glassScript = #"""
         (f.hasAttribute('data-glass-strip') ? ' strip' : '');
     }),
     composer: !!composerForm(), cursor: G.cursorSeen || null, size: innerWidth + 'x' + innerHeight,
+    work: G.workReport ? G.workReport() : null,
   });
+
+  // How long the script's own jobs take, for Copy Diagnostics: per job,
+  // [calls, total ms, longest ms].
+  G.work = {};
+  const timed = (name, fn) => function () {
+    const t = performance.now();
+    try { return fn.apply(this, arguments); }
+    finally {
+      const d = performance.now() - t, w = G.work[name] || (G.work[name] = [0, 0, 0]);
+      w[0]++; w[1] += d; if (d > w[2]) w[2] = d;
+    }
+  };
+  flush = timed('flush', flush); mark = timed('mark', mark); compact = timed('compact', compact);
+  revalidate = timed('revalidate', revalidate); sweep = timed('sweep', sweep);
+  reportPanels = timed('panels', reportPanels); reportSidebar = timed('sidebar', reportSidebar);
+  G.workReport = () => Object.keys(G.work).map((k) =>
+    k + ' ' + G.work[k][0] + 'x ' + Math.round(G.work[k][1]) + 'ms max ' + Math.round(G.work[k][2]) + 'ms').join(', ');
 
   if (document.documentElement) start();
   else document.addEventListener('readystatechange', start, { once: true });
