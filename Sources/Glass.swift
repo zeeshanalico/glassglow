@@ -195,6 +195,10 @@ let glassScript = #"""
           '[data-glass-gcell="text"] > :not(textarea):not(:has(textarea)){display:none !important}' +
           '[data-glass-gcell="text"] textarea{width:100% !important}' +
           '[data-glass-gcell="keep"]{flex:none !important;display:flex !important;align-items:center !important;margin:0 !important;padding:0 !important}' +
+          // Google places these cells itself at times (absolute, shifted by a
+          // transform), which lifts the microphone out of the strip. In the
+          // strip they sit in the row like everything else.
+          '[data-glass-gcell]{position:static !important;transform:none !important;inset:auto !important;float:none !important}' +
           (G.topInset > 0
             // Room for the window's own buttons. (A fade mask, as on ChatGPT,
             // would also fade the input strip, which lives inside the same box.)

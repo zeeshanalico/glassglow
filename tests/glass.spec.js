@@ -1124,3 +1124,23 @@ test.describe('self-check: has the page changed?', () => {
     expect(stats.health).toMatchObject({ site: 'chatgpt', checked: true });
   });
 });
+
+test.describe('regressions: Google microphone stays inside the strip', () => {
+  test('a microphone holder that Google positions and shifts itself is kept in the row', async ({ page }) => {
+    await open(page, { fixture: 'google', url: 'https://www.google.com/search?udm=50', zen: true });
+    await page.waitForSelector('[data-glass-gdock]', { state: 'attached' });
+    // What Google does at times: out of the flow, moved up and left.
+    await page.addStyleTag({ content: '.end{position:absolute;top:0;right:0;transform:translate(-12px,-12px)}' });
+    await page.waitForTimeout(300);
+    const box = await page.evaluate(() => {
+      const r = (e) => { const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
+      return { dock: r(document.querySelector('[data-glass-gdock]')), mic: r(document.querySelector('[aria-label="Microphone"]')),
+        text: r(document.querySelector('textarea')) };
+    });
+    expect(box.mic.top).toBeGreaterThanOrEqual(box.dock.top - 0.5);
+    expect(box.mic.bottom).toBeLessThanOrEqual(box.dock.bottom + 0.5);
+    expect(box.mic.right).toBeLessThanOrEqual(box.dock.right + 0.5);
+    // and the typing area ends where the microphone begins, not under it
+    expect(box.text.right).toBeLessThanOrEqual(box.mic.left + 0.5);
+  });
+});
