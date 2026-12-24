@@ -847,7 +847,16 @@ let glassScript = #"""
         if (!el.offsetWidth || el.offsetHeight > 400) continue;
         if (el.closest('[data-glass-gdock], [data-glass-ggrid], button, a, [role="button"], [role="dialog"], pre, table')) continue;
         const cs = getComputedStyle(el);
-        if (alphaOf(cs.backgroundColor) <= 0.05 || parseFloat(cs.borderTopLeftRadius) < 14) continue;
+        if (alphaOf(cs.backgroundColor) <= 0.05) continue;
+        // The "thinking" loader: a small wordless box in the page's colour
+        // behind three dots, which shows as a grey patch on glass.
+        if (el.offsetWidth >= 40 && el.offsetWidth <= 320 && el.offsetHeight >= 20 && el.offsetHeight <= 80 &&
+            !(el.innerText || '').trim() && !el.querySelector('a[href], textarea, input, img, video, canvas')) {
+          el.setAttribute('data-glass-bubble', 'loader');
+          learnBubble(el);
+          continue;
+        }
+        if (parseFloat(cs.borderTopLeftRadius) < 14) continue;
         if (el.querySelector('a[href], textarea, input')) continue;
         const r = el.getBoundingClientRect();
         const gap = area.right - r.right;

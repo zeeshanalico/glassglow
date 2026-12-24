@@ -161,6 +161,8 @@ const GOOGLE = `<!doctype html><html><head><style>
   .box { border-radius: 28px; background: rgb(48, 49, 52); padding: 12px; }
   .grid { display: flex; flex-wrap: wrap; }
   .text { flex: 1 0 100%; } textarea { width: 100%; background: transparent; color: inherit; border: 0; }
+  .loader { width: 57px; height: 46px; background: rgb(34, 36, 42); border-radius: 4px; }
+  .loader i { display: inline-block; width: 4px; height: 4px; border-radius: 3px; background: rgb(232, 234, 242); margin: 20px 2px; }
   .fresh { position: relative; width: 90px; height: 40px; margin-left: auto; margin-right: 16px; }
   .fresh .layer { position: absolute; inset: 0; background: rgb(43, 45, 49); border-radius: 24px; }
   .fresh span { position: relative; }
@@ -175,6 +177,7 @@ const GOOGLE = `<!doctype html><html><head><style>
     <p>Hello there. <span class="chipwrap"><span><a href="https://example.com/" aria-label="Example"></a><button aria-label="Example (+5) - Related results">Example +5</button></span></span></p>
     <div class="icons"><button aria-label="Copy text">c</button><button aria-label="Good response">g</button></div>
     <div class="fresh"><div class="layer"></div><span>just sent</span></div>
+    <div class="loader"><i></i><i></i><i></i></div>
     <div class="icons2"><div><button aria-label="Share">s</button><div role="button" aria-label="More options for response: hi">m</div></div><div role="button" aria-label="6 sites">+3</div></div>
     <div class="cards"><ul><li><a href="https://example.com/a" aria-label="A result">A result</a><button aria-label="About this result">i</button></li></ul>
       <div role="button" aria-label="Show all related results">Show all</div></div>

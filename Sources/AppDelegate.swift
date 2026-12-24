@@ -3,6 +3,45 @@ import WebKit
 import ServiceManagement
 import Carbon.HIToolbox
 
+/// A clear strip over the top of the page. In zen the page runs up under the
+/// title bar and would swallow the clicks there; this keeps that band a
+/// handle for moving the window (double-click acts as on any title bar).
+final class DragStrip: NSView {
+    override func mouseDown(with event: NSEvent) {
+        guard let window = window else { return }
+        if event.clickCount == 2 {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": window.performMiniaturize(nil)
+            case "None": break
+            default: window.performZoom(nil)
+            }
+        } else {
+            window.performDrag(with: event)
+        }
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+}
+
+/// A title-bar icon. It shows the pointing hand while the mouse is over it,
+/// also when the page underneath keeps setting its own cursor.
+final class TitleButton: NSButton {
+    private var area: NSTrackingArea?
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area = area { removeTrackingArea(area) }
+        let fresh = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways],
+                                   owner: self, userInfo: nil)
+        addTrackingArea(fresh)
+        area = fresh
+    }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+    override func mouseEntered(with event: NSEvent) { NSCursor.pointingHand.set() }
+    override func mouseMoved(with event: NSEvent) { NSCursor.pointingHand.set() }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+}
+
 /// The status text. It shows and hides its pill by itself, and keeps to
 /// colours that read on the pill's dark background.
 final class StatusField: NSTextField {
@@ -204,6 +243,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         panelHost = NSView(frame: root.bounds)
         panelHost.autoresizingMask = [.width, .height]
         root.addSubview(panelHost, positioned: .below, relativeTo: webView)
+        let strip = DragStrip()
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(strip, positioned: .above, relativeTo: webView)
+        NSLayoutConstraint.activate([
+            strip.topAnchor.constraint(equalTo: root.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            strip.bottomAnchor.constraint(equalTo: guide.topAnchor),
+        ])
         topNormal = webView.topAnchor.constraint(equalTo: guide.topAnchor)
         topZen = webView.topAnchor.constraint(equalTo: root.topAnchor)
         applyZenLayout()
@@ -332,7 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     func titleButton(_ symbol: String, _ help: String, _ action: Selector) -> NSButton {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help) ?? NSImage()
-        let button = NSButton(image: image, target: self, action: action)
+        let button = TitleButton(image: image, target: self, action: action)
         button.isBordered = false
         button.imagePosition = .imageOnly
         button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)

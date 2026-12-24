@@ -570,6 +570,13 @@ test.describe('Google AI Mode', () => {
     await expect.poll(() => backgroundAlpha(page, '.fresh .chip')).toBe(0);
   });
 
+  test('the three-dot loader has no grey box behind it, and the dots stay', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await page.waitForSelector('.loader[data-glass-bubble]');
+    expect(await backgroundAlpha(page, '.loader')).toBe(0);
+    expect(await backgroundAlpha(page, '.loader i')).toBe(1);
+  });
+
   test("your own message has no bubble or outline", async ({ page }) => {
     await open(page, { ...GOOGLE, zen: false });
     await page.waitForSelector('.said[data-glass-bubble]');
