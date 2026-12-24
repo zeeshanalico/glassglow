@@ -370,7 +370,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     /// Zen with the sidebar closed: the page runs up under the title bar.
-    var fullZen: Bool { zen && onChatGPT && !sidebarOpen && !headerKept }
+    // The page keeps its full height while the sidebar is open (the sidebar
+    // gets top padding instead), so opening it does not make the page jump.
+    var fullZen: Bool { zen && onChatGPT && !headerKept }
 
     /// Title-bar height over the page, in page pixels; 0 when the page sits below it.
     var topInset: CGFloat {

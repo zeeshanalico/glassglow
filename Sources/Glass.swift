@@ -83,7 +83,8 @@ let glassScript = #"""
           '[data-glass-cell="text"] *{min-height:0 !important;margin-top:0 !important;margin-bottom:0 !important;' +
           'padding-top:0 !important;padding-bottom:0 !important}' +
           (G.topInset > 0
-            ? 'main{-webkit-mask-image:linear-gradient(to bottom,transparent ' + Math.round(G.topInset * 0.7) +
+            ? SIDEBAR + '{padding-top:' + Math.round(G.topInset) + 'px !important;box-sizing:border-box !important}' +
+              'main{-webkit-mask-image:linear-gradient(to bottom,transparent ' + Math.round(G.topInset * 0.7) +
               'px,#000 ' + Math.round(G.topInset * 1.7) + 'px);mask-image:linear-gradient(to bottom,transparent ' +
               Math.round(G.topInset * 0.7) + 'px,#000 ' + Math.round(G.topInset * 1.7) + 'px)}'
             : '')
@@ -622,9 +623,24 @@ let glassScript = #"""
     document.documentElement.appendChild(style);
     scan();
     if (document.body) { markHeaders(); markFinePrint(); compact(); }
+    // Panels that slide in over the page (the sidebar, its dimming sheet,
+    // menus) arrive with a solid colour. They are cleared here, before the
+    // browser draws them even once, so they never flash dark.
+    const SUDDEN = SIDEBAR + ',' + ELEVATED + ',[class*="overlay"],[class*="backdrop"]';
     new MutationObserver((records) => {
+      let sudden = false;
       for (const r of records) {
-        for (const n of r.addedNodes) if (n.nodeType === 1) queued.add(n);
+        for (const n of r.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          queued.add(n);
+          try {
+            if (n.matches(SUDDEN) || n.querySelector(SUDDEN) || n.closest(SUDDEN)) { scan(n); sudden = true; }
+          } catch (e) { G.lastError = 'sudden: ' + e; }
+        }
+      }
+      if (sudden) {
+        setTimeout(() => { try { reportSidebar(); reportPanels(); } catch (e) {} }, 0);
+        setTimeout(() => { try { reportPanels(); } catch (e) {} }, 120);
       }
       if (queued.size && !timer) timer = setTimeout(flush, 120);
     }).observe(document.documentElement, { childList: true, subtree: true });

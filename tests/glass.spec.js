@@ -362,3 +362,37 @@ test('the page tells the app which cursor it wants under the mouse', async ({ pa
   await page.mouse.move(5, 300);
   await expect.poll(async () => (await cursors()).at(-1)).toBe('auto');
 });
+
+test('a sidebar that slides in is cleared before it is ever drawn', async ({ page }) => {
+  await open(page);
+  await painted(page);
+  const state = await page.evaluate(async () => {
+    const d = document.createElement('div');
+    d.id = 'browser-sidebar-popover';
+    d.setAttribute('role', 'dialog');
+    d.style.cssText = 'position:fixed;left:0;top:0;width:260px;height:300px;background:rgb(23,23,23)';
+    d.innerHTML = '<nav aria-label="Chat history"><a href="#">A chat</a></nav>';
+    document.body.appendChild(d);
+    // One microtask later, still before the browser draws the next frame.
+    await Promise.resolve();
+    return { marked: d.hasAttribute('data-glass'), colour: getComputedStyle(d).backgroundColor };
+  });
+  expect(state.marked).toBe(true);
+  expect(state.colour).not.toBe('rgb(23, 23, 23)');
+});
+
+test('zen: the page keeps its place when the sidebar opens', async ({ page }) => {
+  await open(page, { zen: true, topInset: 40 });
+  await painted(page);
+  const before = await page.locator('main').boundingBox();
+  await page.evaluate(() => {
+    const d = document.createElement('div');
+    d.id = 'browser-sidebar-popover';
+    d.setAttribute('role', 'dialog');
+    d.style.cssText = 'position:fixed;left:0;top:0;width:260px;height:300px';
+    document.body.appendChild(d);
+  });
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.getElementById('browser-sidebar-popover')).paddingTop)).toBe('40px');
+  const after = await page.locator('main').boundingBox();
+  expect(after.y).toBe(before.y);
+});
