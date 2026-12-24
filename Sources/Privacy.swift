@@ -92,7 +92,12 @@ extension AppDelegate {
             if owner == "CptHost" { helper = true }
         }
         if helper || NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "CptHost" }) { return true }
-        return indicator && !microphoneInUse()
+        // Measured: the indicator is the same two windows for the microphone,
+        // for a capture and for both, and it stays lit about three seconds
+        // after either stops. So it only counts once the microphone has been
+        // quiet for a while.
+        if microphoneInUse() { lastMicrophoneUse = Date() }
+        return indicator && Date().timeIntervalSince(lastMicrophoneUse) > 6
     }
 
     func microphoneInUse() -> Bool {

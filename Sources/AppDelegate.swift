@@ -158,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var tips: [ObjectIdentifier: (NSButton, String)] = [:]
     var shareItem: NSMenuItem?
     var captureReadings = 0
+    var lastMicrophoneUse = Date.distantPast
     var captureSeen = false
     var hidForCapture = false
     var warnedAbout = Set<String>()

@@ -137,9 +137,11 @@ swiftc -O tools/sharetest.swift -o /tmp/sharetest && /tmp/sharetest
 does not depend on the capturing app: when macOS shows its recording indicator,
 Glassglow takes its window off the screen, and puts it back a few seconds after
 the capture ends. Bring it back yourself at any time with Control+Option+Space.
-Two limits: the same indicator lights for the microphone, so while a microphone
-is in use (a call) only Zoom's own sharing helper is recognised; and the window
-is on screen for about two seconds after a capture starts.
+Two limits. The indicator is identical for the microphone and for a capture
+(measured: same windows, same place, alone or together), so while a microphone
+is in use, which is most calls, only Zoom's own sharing helper is recognised; in
+Meet or Teams with your microphone on the window does not hide by itself. And
+the window is on screen for about two seconds after a capture starts.
 
 ### All shortcuts
 
