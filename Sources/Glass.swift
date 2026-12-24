@@ -9,8 +9,10 @@ let glassScript = #"""
 (() => {
   if (window.__glass) return;
   // Only ChatGPT itself is restyled; sign-in pages and other sites are left alone.
-  if (!/(^|\.)chatgpt\.com$/.test(location.hostname)) return;
-  const G = (window.__glass = { alpha: __ALPHA__, zen: __ZEN__, hideSidebar: __HIDESB__, topInset: __TOP__, text: '__TEXT__' });
+  const SITE = /(^|\.)chatgpt\.com$/.test(location.hostname) ? 'chatgpt'
+    : /^(www\.)?google\.com$/.test(location.hostname) && !location.pathname.startsWith('/sorry') ? 'google' : '';
+  if (!SITE) return;
+  const G = (window.__glass = { site: SITE, alpha: __ALPHA__, zen: __ZEN__, hideSidebar: __HIDESB__, topInset: __TOP__, text: '__TEXT__' });
 
   const ELEVATED =
     '[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],[popover],' +
@@ -44,7 +46,8 @@ let glassScript = #"""
   function textRule() {
     const colour = { white: '#fff', black: '#000', outline: '#fff' }[G.text];
     if (!colour) return '';
-    const spots = ['main', 'header', 'form', '#thread-bottom-container', '[data-glass-fine]'].concat(SIDEBAR.split(', '));
+    const spots = SITE === 'google' ? ['body']
+      : ['main', 'header', 'form', '#thread-bottom-container', '[data-glass-fine]'].concat(SIDEBAR.split(', '));
     const all = spots.map((s) => s + ',' + s + ' *:not(pre *):not(code *)').join(',');
     const holders = spots.map((s) => s + ' ::placeholder').join(',');
     let rule = all + '{color:' + colour + ' !important;-webkit-text-fill-color:' + colour + ' !important}' +
@@ -72,7 +75,7 @@ let glassScript = #"""
       textRule() +
       // The input hint carries the app's name instead of the site's.
       'form [data-placeholder^="Ask"]::before{content:"Ask Glassglow" !important}' +
-      (G.zen
+      (G.zen && SITE === 'chatgpt'
         // Zen: the page's own header is gone, and when the page runs up under
         // the window's title bar, text fades out before it reaches the buttons.
         ? HEADER + '{opacity:0 !important;pointer-events:none !important}' +
@@ -456,6 +459,8 @@ let glassScript = #"""
     afterChecked = new WeakSet();
   }
   function compact() {
+    // The one-line input strip is built around ChatGPT's input box.
+    if (SITE !== 'chatgpt') return;
     // Outside zen there is nothing to arrange, only (once) something to undo.
     if (!G.zen && !document.querySelector('[data-glass-row],[data-glass-strip],[data-glass-flat],[data-glass-zenhide]')) return;
     // The icon rows and the input box are separate jobs: a surprise in one
@@ -603,6 +608,12 @@ let glassScript = #"""
 
   let queued = new Set(), timer = 0, lastFlush = 0, lastMark = 0, markTimer = 0;
   function mark() {
+    if (SITE === 'google') {
+      // The input hint carries the app's name here too.
+      for (const t of document.querySelectorAll('textarea[placeholder^="Ask"]')) {
+        if (t.placeholder !== 'Ask Glassglow') t.placeholder = 'Ask Glassglow';
+      }
+    }
     markTimer = 0;
     lastMark = performance.now();
     for (const step of [markHeaders, markFinePrint, compact]) {

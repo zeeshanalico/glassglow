@@ -22,13 +22,27 @@ func short(_ url: URL?) -> String {
     guard let url = url else { return "nil" }
     return (url.scheme ?? "") + "://" + (url.host ?? "") + url.path
 }
-let homeURL = URL(string: "https://chatgpt.com/")!
+let chatGPTHome = URL(string: "https://chatgpt.com/")!
+/// Google Search's AI Mode (udm=50 is the AI Mode tab).
+let googleAIHome = URL(string: "https://www.google.com/search?udm=50")!
+/// The assistant the window shows; chosen with the switch in the title bar.
+var usingGoogle: Bool { UserDefaults.standard.string(forKey: "provider") == "google" }
+var homeURL: URL { usingGoogle ? googleAIHome : chatGPTHome }
+
+/// Pages that are shown as glass: ChatGPT, and Google's search pages (AI Mode).
+/// Sign-in pages and Google's "unusual traffic" check stay solid and readable.
+func isGlassPage(_ url: URL?) -> Bool {
+    guard let host = url?.host?.lowercased() else { return false }
+    if host == "chatgpt.com" || host.hasSuffix(".chatgpt.com") { return true }
+    if host == "www.google.com" || host == "google.com" { return !(url?.path.hasPrefix("/sorry") ?? false) }
+    return false
+}
 
 /// Hosts that stay inside the window when a link or popup points at them.
 /// Everything else opens in the default browser.
 let inAppHostSuffixes = [
     "chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "auth0.com",
-    "accounts.google.com", "appleid.apple.com", "login.microsoftonline.com", "login.live.com",
+    "accounts.google.com", "www.google.com", "ogs.google.com", "appleid.apple.com", "login.microsoftonline.com", "login.live.com",
 ]
 
 func staysInApp(_ url: URL?) -> Bool {
@@ -61,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     let listener = Listener()
     var ranListenTests = false
+    var ranDebugAfterLoad = false
+    var providerButton: NSButton!
+    var providerItem: NSMenuItem?
     var sidebarOpen = false
     var wantedCursor: NSCursor?
     var forcedCursor = false
@@ -248,13 +265,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         zenButton = titleButton("leaf", "Zen mode (Ctrl+Cmd+Z)", #selector(toggleZen))
         recordButton = titleButton("record.circle", "Record the Mac's sound and add it to the chat (Ctrl+Option+R)", #selector(toggleListening))
         textButton = titleButton("textformat", "Text colour", #selector(cycleTextMode))
-        let stack = NSStackView(views: [spinner, sidebarButton, lookButton, textButton, zenButton, recordButton])
+        providerButton = titleButton("arrow.left.arrow.right", "Switch between ChatGPT and Google AI Mode", #selector(switchProvider))
+        let stack = NSStackView(views: [spinner, providerButton, sidebarButton, lookButton, textButton, zenButton, recordButton])
         stack.orientation = .horizontal
         stack.spacing = 4
         stack.alignment = .centerY
         stack.translatesAutoresizingMaskIntoConstraints = false
         // A title-bar accessory needs a fixed-size view to lay out in.
-        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 178, height: 28))
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 208, height: 28))
         holder.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -10),
@@ -310,7 +328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         window.isRestorable = false
     }
 
-    func installGlassScript(into controller: WKUserContentController) {
+    @discardableResult
+    func installGlassScript(into controller: WKUserContentController) -> String {
         controller.removeAllUserScripts()
         let source = glassScript
             .replacingOccurrences(of: "__ALPHA__", with: String(Int(glassPercent)))
@@ -320,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             .replacingOccurrences(of: "__TEXT__", with: textModes[textMode])
         controller.addUserScript(
             WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        return source
     }
 
     func titleButton(_ symbol: String, _ help: String, _ action: Selector) -> NSButton {
@@ -374,7 +394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /// Zen with the sidebar closed: the page runs up under the title bar.
     // The page keeps its full height while the sidebar is open (the sidebar
     // gets top padding instead), so opening it does not make the page jump.
-    var fullZen: Bool { zen && onChatGPT && !headerKept }
+    var fullZen: Bool { zen && onChatGPT && !onGoogle && !headerKept }
+    var onGoogle = false // zen's layout is built for ChatGPT only
 
     /// Title-bar height over the page, in page pixels; 0 when the page sits below it.
     var topInset: CGFloat {
@@ -388,7 +409,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         topNormal.isActive = false
         topZen.isActive = false
         (fullZen ? topZen : topNormal)?.isActive = true
-        installGlassScript(into: webView.configuration.userContentController)
+        let source = installGlassScript(into: webView.configuration.userContentController)
+        // Swapping the script while a page is arriving can leave that page
+        // without it, so it is also run directly; it does nothing if already there.
+        if isGlassPage(webView.url) { webView.evaluateJavaScript(source) }
         webView.evaluateJavaScript("window.__glass && window.__glass.setTopInset(\(Int(topInset)))")
     }
 
@@ -535,6 +559,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         dlog("login item status:", service.status.rawValue)
     }
 
+    /// Flips between ChatGPT and Google's AI Mode and opens the chosen one.
+    @objc func switchProvider() {
+        defaults.set(usingGoogle ? "chatgpt" : "google", forKey: "provider")
+        providerItem?.title = usingGoogle ? "Switch to ChatGPT" : "Switch to Google AI Mode"
+        providerButton?.toolTip = usingGoogle ? "Showing Google AI Mode. Click for ChatGPT" : "Showing ChatGPT. Click for Google AI Mode"
+        statusLabel.stringValue = usingGoogle ? "Google AI Mode" : "ChatGPT"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if ["Google AI Mode", "ChatGPT"].contains(self.statusLabel.stringValue) { self.statusLabel.stringValue = "" }
+        }
+        webView.load(URLRequest(url: homeURL))
+    }
+
     @objc func copyDiagnostics() {
         webView.evaluateJavaScript("window.__glass ? window.__glass.stats() : 'no glass script'") { result, error in
             let page = (result as? String) ?? String(describing: error ?? "nil" as Any)
@@ -676,6 +712,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         let textParent = view.addItem(withTitle: "Text Colour", action: nil, keyEquivalent: "")
         textParent.submenu = textMenu
+        providerItem = view.addItem(withTitle: usingGoogle ? "Switch to ChatGPT" : "Switch to Google AI Mode", action: #selector(switchProvider), keyEquivalent: "g")
+        providerItem?.keyEquivalentModifierMask = [.command, .shift]
         zenItem = view.addItem(withTitle: "Zen Mode", action: #selector(toggleZen), keyEquivalent: "z")
         zenItem.keyEquivalentModifierMask = [.command, .control]
         zenItem.state = zen ? .on : .off
@@ -814,10 +852,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         liveBusy = true
         let script = """
-            if (!/(^|\\.)chatgpt\\.com$/.test(location.hostname)) return 'no-input';
+            if (!/(^|\\.)chatgpt\\.com$|^(www\\.)?google\\.com$/.test(location.hostname)) return 'no-input';
             const el = document.querySelector('#prompt-textarea')
               || document.querySelector('form [contenteditable="true"]')
-              || document.querySelector('form textarea');
+              || document.querySelector('form textarea')
+              || [...document.querySelectorAll('textarea')].find((t) => t.offsetWidth > 0);
             if (!el) return 'no-input';
             const read = () => (el.isContentEditable ? el.innerText : el.value).replace(/\\u00a0/g, ' ').replace(/\\n+$/, '');
             let cur = read();
@@ -857,7 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             if (!send || !text) return 'inserted';
             await new Promise((r) => setTimeout(r, 500));
             const button = document.querySelector(
-              '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"]');
+              '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="Send"]');
             if (button && !button.disabled) { button.click(); return 'sent'; }
             return 'inserted';
             """
@@ -888,10 +927,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func addToChat(_ text: String, done: ((String) -> Void)? = nil) {
         let script = """
             // Only ever type into ChatGPT, never into whatever other page is showing.
-            if (!/(^|\\.)chatgpt\\.com$/.test(location.hostname)) return 'no-input';
+            if (!/(^|\\.)chatgpt\\.com$|^(www\\.)?google\\.com$/.test(location.hostname)) return 'no-input';
             const el = document.querySelector('#prompt-textarea')
               || document.querySelector('form [contenteditable="true"]')
-              || document.querySelector('form textarea');
+              || document.querySelector('form textarea')
+              || [...document.querySelectorAll('textarea')].find((t) => t.offsetWidth > 0);
             if (!el) return 'no-input';
             el.focus();
             if (el.isContentEditable) {
@@ -904,7 +944,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             if (!send) return 'inserted';
             await new Promise((r) => setTimeout(r, 500));
             const button = document.querySelector(
-              '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"]');
+              '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="Send"]');
             if (button && !button.disabled) { button.click(); return 'sent'; }
             return 'inserted';
             """
@@ -1146,9 +1186,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         dlog("commit", short(webView.url))
         guard webView === self.webView else { return }
+        let glassy = isGlassPage(webView.url)
         let host = webView.url?.host?.lowercased() ?? ""
-        let glassy = host == "chatgpt.com" || host.hasSuffix(".chatgpt.com")
+        let google = glassy && host.hasSuffix("google.com")
+        // Google follows the system's light or dark setting; dark suits glass.
+        webView.appearance = google ? NSAppearance(named: .darkAqua) : nil
+        if google != onGoogle { onGoogle = google; applyZenLayout() }
         webView.setValue(!glassy, forKey: "drawsBackground")
+        if debugLog { DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self.debugAfterLoad() } }
         // A new page starts with its sidebar closed and reports afresh.
         let stale = sidebarOpen || headerKept
         sidebarOpen = false
@@ -1168,6 +1213,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === self.webView else { return }
+        debugAfterLoad()
+    }
+
+    /// Development checks. They run once: when the page finishes loading, or a
+    /// while after it starts for pages that never report being finished.
+    func debugAfterLoad() {
+        guard let webView = webView, !ranDebugAfterLoad else { return }
+        ranDebugAfterLoad = true
         if !ranListenTests, debugLog {
             ranListenTests = true
             Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
