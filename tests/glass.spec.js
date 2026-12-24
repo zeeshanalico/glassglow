@@ -116,6 +116,17 @@ test.describe('zen mode', () => {
     await expect(page.locator('.fine')).toBeHidden();
   });
 
+  test('the hidden header cannot be hovered, so its tooltips never show', async ({ page }) => {
+    await open(page, { zen: true });
+    await painted(page);
+    const state = await page.evaluate(() => {
+      const h = document.querySelector('header');
+      return { header: getComputedStyle(h).visibility, button: getComputedStyle(h.querySelector('button')).pointerEvents,
+        hit: h.contains(document.elementFromPoint(20, 20)) };
+    });
+    expect(state).toEqual({ header: 'hidden', button: 'none', hit: false });
+  });
+
   test('turning it off brings the header back', async ({ page }) => {
     await open(page, { zen: true });
     await painted(page);
@@ -507,7 +518,9 @@ test.describe('Google AI Mode', () => {
     await open(page, { ...GOOGLE, zen: true });
     await page.waitForSelector('[data-glass-gdock]', { state: 'attached' });
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-glass-veil'));
-    for (const gone of ['header', '#sfooter', 'button[aria-label="Copy text"]', 'button[aria-label^="Add files"]', 'button[aria-label="Send"]']) {
+    for (const gone of ['header', '#sfooter', 'button[aria-label="Copy text"]', 'button[aria-label^="Add files"]', 'button[aria-label="Send"]',
+      'button[aria-label="Share"]', '[aria-label="6 sites"]', '[aria-label^="More options for response"]',
+      'button[aria-label$="Related results"]', '.cards', '.cards a']) {
       expect(await shown(page, gone), gone).toBe(false);
     }
     expect(await shown(page, 'button[aria-label="Microphone"]')).toBe(true);
@@ -525,9 +538,23 @@ test.describe('Google AI Mode', () => {
     await page.waitForSelector('[data-glass-gdock]', { state: 'attached' });
     await page.evaluate(() => window.__glass.setZen(false));
     expect(await page.locator('[data-glass-gdock],[data-glass-ggrid],[data-glass-gcell],[data-glass-zenhide],[data-glass-actions]').count()).toBe(0);
-    for (const back of ['header', 'button[aria-label="Copy text"]', 'button[aria-label="Send"]']) {
+    for (const back of ['header', 'button[aria-label="Copy text"]', 'button[aria-label="Send"]', 'button[aria-label="Share"]', '.cards', 'button[aria-label$="Related results"]']) {
       expect(await shown(page, back), back).toBe(true);
     }
+  });
+
+  test('zen keeps the answer itself', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: true });
+    await page.waitForSelector('[data-glass-gdock]', { state: 'attached' });
+    await expect(page.getByText('Hello there.')).toBeVisible();
+  });
+
+  test('a message just sent, which the page has not labelled yet, has no bubble either', async ({ page }) => {
+    await open(page, { ...GOOGLE, zen: false });
+    await page.waitForSelector('.fresh .layer[data-glass-bubble]');
+    expect(await backgroundAlpha(page, '.fresh .layer')).toBe(0);
+    // Tinted things that are not a message keep their colour.
+    expect(await page.locator('.cards[data-glass-bubble], .icons2 [data-glass-bubble]').count()).toBe(0);
   });
 
   test("your own message has no bubble or outline", async ({ page }) => {

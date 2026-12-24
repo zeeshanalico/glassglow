@@ -92,7 +92,11 @@ let glassScript = #"""
       (G.zen && SITE === 'chatgpt'
         // Zen: the page's own header is gone, and when the page runs up under
         // the window's title bar, text fades out before it reaches the buttons.
-        ? HEADER + '{opacity:0 !important;pointer-events:none !important}' +
+        // The bar keeps its place in the layout but must not answer the mouse:
+        // it lies under the window's own buttons, and its tooltips ("Temporary
+        // chat") would pop up when those are hovered.
+        ? HEADER + '{opacity:0 !important;visibility:hidden !important;pointer-events:none !important}' +
+          HEADER + ' *{pointer-events:none !important}' +
           '[data-glass-fine],[data-glass-actions],[data-glass-zenhide],[data-glass-noafter]::after{display:none !important}' +
           // Buttons zen leaves out of the input box. The page adds and removes
           // some as you type (Send on the first letter, Voice when the box is
@@ -124,6 +128,10 @@ let glassScript = #"""
           // Google animates its input box whenever it moves; here it would slide
           // into place for a third of a second each time zen is switched on.
           '[data-glass-gdock],[data-glass-gflat],[data-glass-ggrid],[data-glass-gcell]{transition:none !important;animation:none !important}' +
+          // The answer scrolls underneath the strip; blurred, it does not
+          // show through the words being typed.
+          '[data-glass-gdock]{-webkit-backdrop-filter:blur(18px) saturate(1.3) !important;backdrop-filter:blur(18px) saturate(1.3) !important;' +
+          'background-color:color-mix(in srgb, #202124 30%, transparent) !important;z-index:1000 !important}' +
           '[data-glass-gflat]{padding:0 !important}' +
           '[data-glass-ggrid]{display:flex !important;align-items:center !important;gap:4px !important;padding:6px 8px !important;box-sizing:border-box !important}' +
           '[data-glass-gcell="text"]{flex:1 1 auto !important;min-width:0 !important;margin:0 !important;padding:0 6px !important;' +
@@ -136,7 +144,11 @@ let glassScript = #"""
           (G.topInset > 0
             // Room for the window's own buttons. (A fade mask, as on ChatGPT,
             // would also fade the input strip, which lives inside the same box.)
-            ? 'body{padding-top:' + Math.round(G.topInset) + 'px !important;box-sizing:border-box !important}'
+            ? 'body{padding-top:' + Math.round(G.topInset) + 'px !important;box-sizing:border-box !important}' +
+              // ...and what scrolls up under those buttons is blurred away.
+              'body::before{content:"";position:fixed;top:0;left:0;right:0;height:' + Math.round(G.topInset * 1.2) + 'px;z-index:999;' +
+              'pointer-events:none;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);' +
+              '-webkit-mask-image:linear-gradient(#000 65%,transparent);mask-image:linear-gradient(#000 65%,transparent)}'
             : '')
         : '');
   }
@@ -533,15 +545,42 @@ let glassScript = #"""
     }
     try {
       for (const b of document.querySelectorAll(
-          'button[aria-label="Copy text"], button[aria-label="Good response"], button[aria-label^="Copy "], button[aria-label^="Edit "]')) {
+          'button[aria-label="Copy text"], button[aria-label="Good response"], button[aria-label^="Copy "], button[aria-label^="Edit "], ' +
+          '[role="main"] button[aria-label="Share"], [role="main"] [aria-label="Personalized for you"], ' +
+          '[role="main"] [aria-label^="More options for response"], [role="main"] [role="button"][aria-label$=" sites"], ' +
+          '[role="main"] [role="button"][aria-label$=" site"]')) {
         if (b.closest('[data-glass-actions]') || b.closest('pre')) continue;
         let e = b;
-        // Up through wrappers that hold nothing but icons.
+        // Up through wrappers that hold nothing but icons (and a count such as "+3").
         for (let p = e.parentElement; p && p.offsetHeight <= 60 && !p.matches('[role="main"], body') &&
-             !p.querySelector('textarea') && !p.innerText.trim(); p = e.parentElement) e = p;
+             !p.querySelector('textarea') && p.innerText.trim().length <= 4; p = e.parentElement) e = p;
         e.setAttribute('data-glass-actions', '');
       }
     } catch (e) { G.lastError = 'google actions: ' + e; }
+    try {
+      // The sources: the small site chips inside the answer, and the cards of
+      // related results under it. Zen shows the answer alone.
+      for (const chip of document.querySelectorAll('[role="main"] button[aria-label$="Related results"]')) {
+        if (chip.closest('[data-glass-zenhide]')) continue;
+        const own = chip.innerText.trim().length;
+        let e = chip;
+        for (let p = e.parentElement; p && p.tagName === 'SPAN' && p.offsetHeight <= 28 &&
+             p.innerText.trim().length <= own + 2; p = e.parentElement) e = p;
+        e.setAttribute('data-glass-zenhide', '');
+      }
+      for (const b of document.querySelectorAll(
+          '[role="main"] [aria-label="About this result"], [role="main"] [aria-label="Show all related results"]')) {
+        if (b.closest('[data-glass-zenhide]')) continue;
+        for (let p = b.parentElement; p && !p.matches('[role="main"], body'); p = p.parentElement) {
+          // The card is the rounded, outlined box around the list of results.
+          const cs = getComputedStyle(p);
+          if (parseFloat(cs.borderTopLeftRadius) >= 16 && p.offsetHeight > 80 && parseFloat(cs.borderTopWidth) > 0) {
+            p.setAttribute('data-glass-zenhide', '');
+            break;
+          }
+        }
+      }
+    } catch (e) { G.lastError = 'google sources: ' + e; }
     try {
       // The row of search tabs and the history button can sit outside <header>.
       const drawer = findSidebar();
@@ -763,6 +802,23 @@ let glassScript = #"""
   // Your own message never gets a bubble on Google either. Google marks it
   // for screen readers with a hidden "You said:" heading.
   function markGoogle() {
+    // By shape, for a message Google has not labelled yet (one just sent): a
+    // tinted, rounded box sitting at the right, with nothing to click in it.
+    // (The tint is an empty layer behind the words, so text is not required.)
+    try {
+      const main = document.querySelector('[role="main"]');
+      const area = main && main.getBoundingClientRect();
+      for (const el of main ? main.querySelectorAll('div, span, p') : []) {
+        if (el.hasAttribute('data-glass-bubble') || !el.offsetWidth || el.offsetHeight > 400) continue;
+        if (el.closest('[data-glass-gdock], [data-glass-ggrid], button, a, [role="button"], [role="dialog"], pre, table')) continue;
+        const cs = getComputedStyle(el);
+        if (alphaOf(cs.backgroundColor) <= 0.05 || parseFloat(cs.borderTopLeftRadius) < 14) continue;
+        if (el.querySelector('a, button, [role="button"], img, textarea, input')) continue;
+        const r = el.getBoundingClientRect();
+        const gap = area.right - r.right;
+        if (r.height >= 20 && r.width < area.width * 0.85 && gap < 60 && r.left - area.left > gap + 20) el.setAttribute('data-glass-bubble', 'shape');
+      }
+    } catch (e) { G.lastError = 'google bubble shape: ' + e; }
     try {
       for (const h of document.querySelectorAll('[role="main"] h2, [role="main"] h3')) {
         if (!/^You said/.test(h.textContent) || !h.parentElement) continue;
