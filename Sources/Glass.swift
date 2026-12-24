@@ -69,6 +69,29 @@ let glassScript = #"""
     ['composer-plus', 'model', 'send', 'voice'].map((w) => '[data-testid*="' + w + '" i]').join(',') + ')' +
     ['aria-label', 'data-testid'].map((a) => ':not([' + a + '*="dictat" i]):not([' + a + '*="stop" i])').join('');
 
+  const G_DROP = '[role="main"] :is(button,[role="button"]):is(' +
+    ['="Copy text"', '="Share"', '="Good response"', '="Bad response"', '="Personalized for you"', '^="More options for response"',
+      '$=" sites"', '$=" site"', '$="Related results"', '="About this result"', '="Show all related results"']
+      .map((m) => '[aria-label' + m + ']').join(',') + '),' +
+    '[role="button"][aria-label="AI Mode history"],a[aria-label^="Google Account"],' +
+    ':is(button,[role="button"])[aria-label^="Add files"]';
+
+  // Classes Google gives the bubble behind your own message. Once one bubble
+  // has been recognised, the stylesheet clears every later one the instant it
+  // appears. Remembered between launches.
+  const BUBBLE_KEY = 'glassglow-bubble-classes';
+  let bubbleClasses = [];
+  try { bubbleClasses = (JSON.parse(localStorage.getItem(BUBBLE_KEY)) || []).filter((c) => typeof c === 'string').slice(0, 24); } catch (e) {}
+  function learnBubble(el) {
+    const names = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean) : [];
+    if (!names.length) return;
+    const sel = names.map((n) => '.' + CSS.escape(n)).join('');
+    if (bubbleClasses.includes(sel)) return;
+    bubbleClasses = bubbleClasses.concat(sel).slice(-24);
+    try { localStorage.setItem(BUBBLE_KEY, JSON.stringify(bubbleClasses)); } catch (e) {}
+    writeStyle();
+  }
+
   function writeStyle() {
     const a = Math.max(0, Math.min(100, G.alpha));
     // A header holding the Log in button stays, or there is no way to sign in.
@@ -82,7 +105,8 @@ let glassScript = #"""
       // it appears already arranged instead of changing in front of you.
       'html[data-glass-veil] body{opacity:0 !important}' +
       // Your own message on Google: no bubble, no outline.
-      '[data-glass-bubble]{background:transparent !important;border-color:transparent !important;box-shadow:none !important}' +
+      ['[data-glass-bubble]'].concat(SITE === 'google' ? bubbleClasses.map((c) => '[role="main"] ' + c + ':not(button):not(a)') : []).join(',') +
+      '{background:transparent !important;border-color:transparent !important;box-shadow:none !important}' +
       '[data-glass-pseudo]::before,[data-glass-pseudo]::after{background:transparent !important}' +
       // The open sidebar lies over the conversation; blur what is under it.
       SIDEBAR + '{-webkit-backdrop-filter:blur(22px) saturate(1.3) !important;backdrop-filter:blur(22px) saturate(1.3) !important}' +
@@ -121,6 +145,10 @@ let glassScript = #"""
         // Zen on Google's AI Mode: no top bar, tabs or account picture, no icon
         // rows; the input box is one plain strip along the bottom edge.
         ? 'header,#sfooter,[data-glass-fine],[data-glass-actions],[data-glass-zenhide]{display:none !important}' +
+          // Known buttons are hidden by name the instant the page creates them
+          // (the reply's icons, the sources, the bar's buttons); finding and
+          // marking their rows follows a moment later and only closes the gaps.
+          G_DROP + '{display:none !important}' +
           '[data-glass-gdock]{left:0 !important;right:0 !important;bottom:0 !important;top:auto !important;width:auto !important;' +
           'height:auto !important;min-height:0 !important;padding:0 !important;margin:0 !important;display:block !important}' +
           '[data-glass-gflat],[data-glass-ggrid]{margin:0 !important;width:100% !important;max-width:none !important;min-height:0 !important;' +
@@ -801,42 +829,51 @@ let glassScript = #"""
   let queued = new Set(), timer = 0, lastFlush = 0, lastMark = 0, markTimer = 0;
   // Your own message never gets a bubble on Google either. Google marks it
   // for screen readers with a hidden "You said:" heading.
+  const shapeSeen = new WeakMap();
   function markGoogle() {
-    // By shape, for a message Google has not labelled yet (one just sent): a
-    // tinted, rounded box sitting at the right, with nothing to click in it.
-    // (The tint is an empty layer behind the words, so text is not required.)
+    // By shape: a tinted, rounded box sitting at the right that is not a
+    // control and holds no link or text field. (A message just sent carries no
+    // label at all, and the tint is an empty layer behind the words.)
     try {
       const main = document.querySelector('[role="main"]');
       const area = main && main.getBoundingClientRect();
+      const now = performance.now();
       for (const el of main ? main.querySelectorAll('div, span, p') : []) {
-        if (el.hasAttribute('data-glass-bubble') || !el.offsetWidth || el.offsetHeight > 400) continue;
+        if (el.hasAttribute('data-glass-bubble')) continue;
+        // An element is looked at for its first few seconds only (the tint can
+        // arrive a little after the element), so long chats stay cheap.
+        const first = shapeSeen.get(el);
+        if (first === undefined) shapeSeen.set(el, now); else if (now - first > 4000) continue;
+        if (!el.offsetWidth || el.offsetHeight > 400) continue;
         if (el.closest('[data-glass-gdock], [data-glass-ggrid], button, a, [role="button"], [role="dialog"], pre, table')) continue;
         const cs = getComputedStyle(el);
         if (alphaOf(cs.backgroundColor) <= 0.05 || parseFloat(cs.borderTopLeftRadius) < 14) continue;
-        if (el.querySelector('a, button, [role="button"], img, textarea, input')) continue;
+        if (el.querySelector('a[href], textarea, input')) continue;
         const r = el.getBoundingClientRect();
         const gap = area.right - r.right;
-        if (r.height >= 20 && r.width < area.width * 0.85 && gap < 60 && r.left - area.left > gap + 20) el.setAttribute('data-glass-bubble', 'shape');
+        if (r.height >= 20 && r.width < area.width * 0.85 && gap < 60 && r.left - area.left > gap + 20) {
+          el.setAttribute('data-glass-bubble', 'shape');
+          learnBubble(el);
+        }
       }
     } catch (e) { G.lastError = 'google bubble shape: ' + e; }
+    // By Google's own label, where there is one (a hidden "You said:" heading).
     try {
       for (const h of document.querySelectorAll('[role="main"] h2, [role="main"] h3')) {
         if (!/^You said/.test(h.textContent) || !h.parentElement) continue;
         for (const el of h.parentElement.querySelectorAll('*')) {
-          if (el.hasAttribute('data-glass-bubble')) {
-            // A colour the page forces on the element itself outranks the stylesheet.
-            if (el.style.getPropertyPriority('background-color') === 'important' && el.style.backgroundColor !== 'transparent') {
-              el.style.setProperty('background-color', 'transparent', 'important');
-            }
-            continue;
-          }
-          if (el.closest('[data-glass-actions]') || !el.offsetWidth || el.matches('button, [role="button"]')) continue;
+          if (el.hasAttribute('data-glass-bubble') || el.closest('[data-glass-actions]') || !el.offsetWidth || el.matches('button, [role="button"]')) continue;
           const cs = getComputedStyle(el);
-          // The stylesheet clears whatever carries this mark. (Google sets the
-          // bubble's colour on the element itself, which would undo a style set here.)
           if (alphaOf(cs.backgroundColor) > 0.05 || (parseFloat(cs.borderTopWidth) > 0 && alphaOf(cs.borderTopColor) > 0.05) || cs.boxShadow !== 'none') {
             el.setAttribute('data-glass-bubble', '');
+            if (alphaOf(cs.backgroundColor) > 0.05 && parseFloat(cs.borderTopLeftRadius) >= 14) learnBubble(el);
           }
+        }
+      }
+      // A colour the page forces on the element itself outranks the stylesheet.
+      for (const el of document.querySelectorAll('[data-glass-bubble]')) {
+        if (el.style.getPropertyPriority('background-color') === 'important' && el.style.backgroundColor !== 'transparent') {
+          el.style.setProperty('background-color', 'transparent', 'important');
         }
       }
     } catch (e) { G.lastError = 'google bubble: ' + e; }
@@ -863,11 +900,17 @@ let glassScript = #"""
   // ...and it is the final one once the real form (not the early stand-in) carries it.
   const settled = () => {
     const el = document.querySelector(ARRANGED);
-    return !!el && (SITE === 'google' || el.tagName === 'FORM' || !document.querySelector('form'));
+    if (!el) return false;
+    if (SITE === 'google') {
+      // Google rebuilds its input box when a message is sent.
+      const t = [...document.querySelectorAll('textarea')].find((x) => x.offsetWidth > 0);
+      return !t || el.contains(t);
+    }
+    return el.tagName === 'FORM' || !document.querySelector('form');
   };
   // The moment the page builds (or rebuilds) its input box, zen arranges it:
   // on the next frame, not at the next routine check.
-  let arrangeTimer = 0;
+  let arrangeTimer = 0, lastSyncArrange = -1000;
   function arrangeSoon() {
     if (!G.zen || arrangeTimer) return;
     // (A page that has gone this long without an input box is checked less often.)
@@ -946,7 +989,15 @@ let glassScript = #"""
         setTimeout(() => { try { reportPanels(); } catch (e) {} }, 120);
       }
       if (queued.size && !timer) timer = setTimeout(flush, 120);
-      if (G.zen && queued.size && !settled()) arrangeSoon();
+      // An input box the page has just built or rebuilt is arranged right
+      // here, before the browser draws, so it is never seen un-arranged.
+      if (G.zen && queued.size && !settled()) {
+        if (performance.now() - lastSyncArrange > 80) {
+          try { compact(); nameHint(); } catch (e) { G.lastError = 'arrange now: ' + e; }
+          if (settled()) unveil(); else lastSyncArrange = performance.now();
+        }
+        if (!settled()) arrangeSoon();
+      }
     }).observe(document.documentElement, { childList: true, subtree: true });
 
     let cycle = 0;
