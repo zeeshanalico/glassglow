@@ -126,6 +126,8 @@ let glassScript = #"""
       // A page that is still being put into its zen layout stays unseen, so
       // it appears already arranged instead of changing in front of you.
       'html[data-glass-veil] body{opacity:0 !important}' +
+      // The page fades in when it is shown; hiding it stays instant.
+      '@media (prefers-reduced-motion: no-preference){html:not([data-glass-veil]) body{transition:opacity .16s ease-out}}' +
       // Your own message on Google: no bubble, no outline.
       ['[data-glass-bubble]'].concat(SITE === 'google' ? bubbleClasses.map((c) => '[role="main"] ' + c + ':not(button):not(a)') : []).join(',') +
       '{background:transparent !important;border-color:transparent !important;box-shadow:none !important}' +

@@ -89,6 +89,11 @@ The six buttons at the top right of the window:
 
 **Speak a prompt from anywhere: Ctrl+Option+D.** The first press brings Glassglow forward and starts the page's own dictation (the microphone in the input box). Press it again to finish and send what you said. It is also in the Listen menu as *Dictate, Then Send*.
 
+**Motion.** Switching zen mode, switching between ChatGPT and Google, starting a
+new chat and showing or hiding the window with the shortcut all fade rather than
+jump; status messages fade in and out; the record button pulses while it records.
+With *Reduce motion* on in System Settings, all of it is instant.
+
 **Moving the window.** Drag it by the top bar, in zen mode too. In a narrow
 window the buttons fill the bar, so they are handles as well: press a button and
 move to drag the window; press and release in place to click it.

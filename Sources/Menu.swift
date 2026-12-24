@@ -171,6 +171,19 @@ extension AppDelegate {
         zen.toggle()
         zenItem.state = zen ? .on : .off
         refreshButtons()
+        // The page fades out, rearranges unseen, and fades back in.
+        zenTurn += 1
+        let mine = zenTurn
+        fadePage(to: 0, over: 0.09) { [weak self] in
+            guard let self = self else { return }
+            if self.zenTurn == mine { self.switchZen() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                if self.zenTurn == mine { self.fadePage(to: 1, over: 0.18) }
+            }
+        }
+    }
+
+    func switchZen() {
         // The page and the window around it change in an order that never
         // shows a half-switched state. (The window's part also installs the
         // script with the new setting for the next page.)
@@ -197,7 +210,7 @@ extension AppDelegate {
         }
     }
 
-    @objc func newChat() { webView.load(URLRequest(url: homeURL)) }
+    @objc func newChat() { leavePage { self.webView.load(URLRequest(url: homeURL)) } }
     @objc func reloadPage() { webView.reload() }
     @objc func goBack() { webView.goBack() }
     @objc func goForward() { webView.goForward() }
@@ -234,11 +247,29 @@ extension AppDelegate {
     }
 
     @objc func toggleWindow() {
+        // The window fades instead of popping in and out.
+        windowTurn += 1
+        let mine = windowTurn
         if NSApp.isActive && window.isVisible && window.isKeyWindow {
-            NSApp.hide(nil)
+            guard !reduceMotion else { NSApp.hide(nil); return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.11
+                window.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self = self, self.windowTurn == mine else { return }
+                NSApp.hide(nil)
+                // Shown again by other means (the Dock), it must not be invisible.
+                self.window.alphaValue = 1
+            })
         } else {
+            let wasHidden = NSApp.isHidden || !window.isVisible
+            if wasHidden, !reduceMotion { window.alphaValue = 0 }
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = reduceMotion ? 0 : 0.14
+                window.animator().alphaValue = 1
+            }
         }
     }
 
@@ -279,7 +310,7 @@ extension AppDelegate {
         defaults.set(usingGoogle ? "chatgpt" : "google", forKey: "provider")
         refreshProvider()
         flash(providerName, seconds: 1.5)
-        webView.load(URLRequest(url: homeURL))
+        leavePage { self.webView.load(URLRequest(url: homeURL)) }
     }
 
     /// The switch's wording follows the assistant that is showing.

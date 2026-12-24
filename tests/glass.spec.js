@@ -498,7 +498,7 @@ test.describe('switching and loading', () => {
   test('zen: a page with no input box is shown anyway', async ({ page }) => {
     await open(page, { fixture: 'noInput', zen: true });
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-glass-veil'), null, { timeout: 2000 });
-    expect(await page.evaluate(() => getComputedStyle(document.body).opacity)).toBe('1');
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).opacity)).toBe('1'); // it fades in
   });
 
   test('outside zen nothing is hidden while the page loads', async ({ page }) => {
@@ -1008,5 +1008,53 @@ test.describe('regressions: ChatGPT strip after the first message', () => {
     expect(await page.evaluate(() => document.querySelector('form').style.transform)).toBe('');
     await page.evaluate(() => window.__glass.setZen(false));
     expect(await page.evaluate(() => document.querySelector('form').hasAttribute('data-glass-drop'))).toBe(false);
+  });
+});
+
+test.describe('animations', () => {
+  const opacity = (page) => page.evaluate(() => parseFloat(getComputedStyle(document.body).opacity));
+
+  test('a page that was held back fades in rather than popping', async ({ page }) => {
+    await open(page, { fixture: 'google', url: 'https://www.google.com/search?udm=50', zen: true });
+    expect(await opacity(page)).toBe(0);
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-glass-veil'));
+    // Caught part-way: neither hidden nor fully shown.
+    const seen = await page.evaluate(() => new Promise((resolve) => {
+      const values = [];
+      const look = () => {
+        values.push(parseFloat(getComputedStyle(document.body).opacity));
+        if (values[values.length - 1] === 1 || values.length > 120) resolve(values); else requestAnimationFrame(look);
+      };
+      look();
+    }));
+    expect(seen[seen.length - 1]).toBe(1);
+    expect(seen.some((v) => v > 0 && v < 1)).toBe(true);
+  });
+
+  test('hiding the page is instant, so nothing un-arranged shows on the way', async ({ page }) => {
+    await open(page, { zen: true });
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    await expect.poll(() => opacity(page)).toBe(1);
+    const after = await page.evaluate(() => {
+      document.documentElement.setAttribute('data-glass-veil', '');
+      return parseFloat(getComputedStyle(document.body).opacity);
+    });
+    expect(after).toBe(0);
+  });
+
+  test('with Reduce Motion on, the page appears at once', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, { fixture: 'noInput', zen: true });
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-glass-veil'), null, { timeout: 2000 });
+    expect(await opacity(page)).toBe(1);
+  });
+
+  test('the fade never touches the glass itself: backgrounds change without a transition', async ({ page }) => {
+    await open(page);
+    await page.waitForFunction(() => document.querySelector('[data-user-message-bubble][data-glass]'));
+    const durations = await page.evaluate(() => [...document.querySelectorAll('[data-glass]')]
+      .map((e) => getComputedStyle(e).transitionProperty + ':' + getComputedStyle(e).transitionDuration)
+      .filter((t) => /background|all/.test(t.split(':')[0]) && !/^[^:]*:0s/.test(t)));
+    expect(durations).toEqual([]);
   });
 });

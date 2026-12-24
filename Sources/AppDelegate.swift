@@ -67,9 +67,37 @@ final class TitleButton: NSButton {
 /// The status text. It shows and hides its pill by itself, and keeps to
 /// colours that read on the pill's dark background.
 final class StatusField: NSTextField {
+    private var turn = 0
+    // The pill fades in with its first words and out after its last; the words
+    // stay in it while it fades, so it does not shrink to a dot on the way out.
     override var stringValue: String {
-        didSet { superview?.isHidden = stringValue.isEmpty }
+        get { super.stringValue }
+        set {
+            turn += 1
+            guard let pill = superview else { super.stringValue = newValue; return }
+            let quick = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if newValue.isEmpty {
+                guard !pill.isHidden, !quick else { super.stringValue = ""; pill.isHidden = true; return }
+                let mine = turn
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.18
+                    pill.animator().alphaValue = 0
+                }, completionHandler: { [weak self] in
+                    guard let self = self, self.turn == mine else { return }
+                    self.setRaw("")
+                    pill.isHidden = true
+                })
+            } else {
+                super.stringValue = newValue
+                if pill.isHidden { pill.alphaValue = quick ? 1 : 0; pill.isHidden = false }
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = quick ? 0 : 0.15
+                    pill.animator().alphaValue = 1
+                }
+            }
+        }
     }
+    private func setRaw(_ text: String) { super.stringValue = text }
     override var textColor: NSColor? {
         get { super.textColor }
         set { super.textColor = newValue == .systemRed ? NSColor(red: 1, green: 0.5, blue: 0.47, alpha: 1) : .white }
@@ -125,6 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var installPending = false
     var liveSessionShown = 0
     var liveBusy = false
+    var pageLeft = 0
+    var zenTurn = 0
+    var windowTurn = 0
     var privateItem: NSMenuItem?
     var shownListenState: Listener.State?
     var liveWaiting: (String, Int, Bool)?
@@ -435,6 +466,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         return source
     }
 
+    // MARK: Fades
+
+    var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// Fades the page out or in. Used around switches that rearrange the page,
+    /// so the rearranging itself is never seen.
+    func fadePage(to alpha: CGFloat, over seconds: Double, then done: (() -> Void)? = nil) {
+        guard !reduceMotion else { webView.alphaValue = alpha; done?(); return }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = seconds
+            context.timingFunction = CAMediaTimingFunction(name: alpha < 0.5 ? .easeIn : .easeOut)
+            webView.animator().alphaValue = alpha
+        }, completionHandler: done)
+    }
+
+    /// Fades the page out before a new one is loaded into the window. It comes
+    /// back when that page has arrived, or after a few seconds whatever happens.
+    func leavePage(then load: @escaping () -> Void) {
+        pageLeft += 1
+        let mine = pageLeft
+        fadePage(to: 0, over: 0.12) { [weak self] in
+            load()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                guard let self = self, self.pageLeft == mine else { return }
+                self.arrivePage()
+            }
+        }
+    }
+
+    func arrivePage() {
+        guard webView.alphaValue < 1 else { return }
+        pageLeft += 1
+        fadePage(to: 1, over: 0.2)
+    }
+
     func titleButton(_ symbol: String, _ help: String, _ action: Selector) -> NSButton {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help) ?? NSImage()
         let button = TitleButton(image: image, target: self, action: action)
@@ -477,6 +543,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let processing = listener.state == .processing
         setSymbol(recordButton, recording ? "stop.circle.fill" : processing ? "xmark.circle" : "record.circle",
                   tint: recording ? .systemRed : .secondaryLabelColor)
+        // The red button breathes while a recording runs.
+        recordButton.wantsLayer = true
+        let pulsing = recordButton.layer?.animation(forKey: "pulse") != nil
+        if recording, !pulsing, !reduceMotion {
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1
+            pulse.toValue = 0.4
+            pulse.duration = 0.8
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            recordButton.layer?.add(pulse, forKey: "pulse")
+        } else if !recording, pulsing {
+            recordButton.layer?.removeAnimation(forKey: "pulse")
+        }
     }
 
     /// Zen with the sidebar closed: the page runs up under the title bar.
@@ -626,6 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     func showPanels(_ rects: [[Double]]) {
         let zoom = webView.pageZoom
         let frame = webView.frame
+        dlog("panels:", rects, "web frame:", frame)
         while panelViews.count < rects.count {
             let view = NSVisualEffectView()
             view.material = .hudWindow
@@ -635,8 +717,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             panelHost.addSubview(view)
             panelViews.append(view)
         }
+        // Surplus blur views are taken out altogether: one that is only hidden
+        // can leave its blurred shape behind where the panel used to be.
+        while panelViews.count > rects.count { panelViews.removeLast().removeFromSuperview() }
         for (index, view) in panelViews.enumerated() {
-            guard index < rects.count, rects[index].count >= 5 else { view.isHidden = true; continue }
+            guard rects[index].count >= 5 else { view.frame = .zero; view.isHidden = true; continue }
             let r = rects[index].map { CGFloat($0) * zoom }
             view.frame = NSRect(x: frame.minX + r[0], y: frame.maxY - r[1] - r[3], width: r[2], height: r[3])
             view.maskImage = roundedMask(min(r[4], r[2] / 2, r[3] / 2).rounded())

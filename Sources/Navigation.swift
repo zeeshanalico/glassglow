@@ -70,6 +70,7 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         dlog("didFailProvisional", code, error.localizedDescription)
         // -999 is a cancelled load and 102 a download taking over; neither is a failure.
         guard webView === self.webView, code != NSURLErrorCancelled, code != 102 else { return }
+        arrivePage()
         statusLabel.textColor = .secondaryLabelColor
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
         // With nothing on screen the load is tried again; with an earlier page
@@ -106,6 +107,9 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         // Google follows the system's light or dark setting; dark suits glass.
         webView.appearance = google ? NSAppearance(named: .darkAqua) : nil
         webView.setValue(!glassy, forKey: "drawsBackground")
+        // A page faded out for a switch comes back once the new one has had a
+        // moment to draw (zen keeps it unseen itself until it is arranged).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.arrivePage() }
         // Going back or forward can land on the other assistant; the switch's
         // wording and New Chat follow the one that is showing.
         if glassy {
@@ -135,6 +139,7 @@ extension AppDelegate: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === self.webView else { return }
+        arrivePage()
         debugAfterLoad()
     }
 
