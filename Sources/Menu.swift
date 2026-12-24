@@ -105,6 +105,10 @@ extension AppDelegate {
         win.addItem(.separator())
         let toggle = win.addItem(withTitle: "Show or Hide \(appName)", action: #selector(toggleWindow), keyEquivalent: " ")
         toggle.keyEquivalentModifierMask = [.control, .option]
+        win.addItem(.separator())
+        privateItem = win.addItem(withTitle: "Hide from Screen Sharing", action: #selector(togglePrivate), keyEquivalent: "h")
+        privateItem?.keyEquivalentModifierMask = [.command, .shift]
+        applyPrivacy()
         main.addItem(submenu(win, title: "Window"))
         NSApp.windowsMenu = win
 
@@ -250,6 +254,24 @@ extension AppDelegate {
         defaults.set(service.status == .enabled, forKey: "openAtLogin")
         loginItem?.state = service.status == .enabled ? .on : .off
         dlog("login item status:", service.status.rawValue)
+    }
+
+    /// Whether the window is left out of screenshots, recordings and screen
+    /// sharing. You still see it; a viewer sees what is behind it.
+    var hiddenFromSharing: Bool {
+        environment["GLASS_DEBUG_NOSHARE"] != nil || defaults.bool(forKey: "hideFromSharing")
+    }
+
+    @objc func togglePrivate() {
+        defaults.set(!defaults.bool(forKey: "hideFromSharing"), forKey: "hideFromSharing")
+        applyPrivacy()
+        flash(hiddenFromSharing ? "Hidden from screen sharing" : "Visible in screen sharing", seconds: 2.5)
+    }
+
+    func applyPrivacy() {
+        privateItem?.state = hiddenFromSharing ? .on : .off
+        // Every window of the app: the main one, the look popover, menus' helpers.
+        for w in NSApp.windows { w.sharingType = hiddenFromSharing ? .none : .readOnly }
     }
 
     /// Flips between ChatGPT and Google's AI Mode and opens the chosen one.

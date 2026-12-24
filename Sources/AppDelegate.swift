@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var installPending = false
     var liveSessionShown = 0
     var liveBusy = false
+    var privateItem: NSMenuItem?
     var shownListenState: Listener.State?
     var liveWaiting: (String, Int, Bool)?
 
@@ -323,6 +324,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         }
 
         window.center()
+        window.sharingType = hiddenFromSharing ? .none : .readOnly
+        // Windows that open later (the look popover) follow the same setting.
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self = self, let w = note.object as? NSWindow, w !== self.window else { return }
+            w.sharingType = self.hiddenFromSharing ? .none : .readOnly
+        }
         if environment["GLASS_DEBUG_CORNER"] != nil {
             // A test copy: keep it out of the way and leave the saved frame alone.
             window.setFrame(NSRect(x: 30, y: 120, width: 330, height: 400), display: false)
