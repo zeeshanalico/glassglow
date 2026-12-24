@@ -20,11 +20,12 @@ let glassScript = #"""
   // The input box is the one thing that keeps a faint tint, so it can be found.
   const COMPOSER = 'form, #thread-bottom-container, [data-testid*="composer"]';
   const USER_BUBBLE =
-    '[data-user-message-bubble], [data-message-role="user"] *, [data-message-author-role="user"] *';
+    '[data-user-message-bubble], [data-message-role="user"] *, [data-message-author-role="user"] *, [data-glass-bubble]';
   const INTERACTIVE = 'button, a, input, select, label';
   const SIDEBAR =
     '#ds-sidebar, #stage-slideover-sidebar, #browser-sidebar-popover, [id$="sidebar-popover"], ' +
-    'nav[aria-label="Chat history"], [role="complementary"][aria-label="Sidebar"]';
+    'nav[aria-label="Chat history"], [role="complementary"][aria-label="Sidebar"], ' +
+    '[role="navigation"][aria-label="AI Mode history"]';
   // Inside the conversation itself (message bubbles, code blocks and the like).
   function inThread(el) {
     // Only real controls are left alone, and only the element itself is
@@ -92,6 +93,29 @@ let glassScript = #"""
               'main{-webkit-mask-image:linear-gradient(to bottom,transparent ' + Math.round(G.topInset * 0.7) +
               'px,#000 ' + Math.round(G.topInset * 1.7) + 'px);mask-image:linear-gradient(to bottom,transparent ' +
               Math.round(G.topInset * 0.7) + 'px,#000 ' + Math.round(G.topInset * 1.7) + 'px)}'
+            : '')
+        : '') +
+      (G.zen && SITE === 'google'
+        // Zen on Google's AI Mode: no top bar, tabs or account picture, no icon
+        // rows; the input box is one plain strip along the bottom edge.
+        ? 'header,#sfooter,[data-glass-fine],[data-glass-actions],[data-glass-zenhide]{display:none !important}' +
+          '[data-glass-gdock]{left:0 !important;right:0 !important;bottom:0 !important;top:auto !important;width:auto !important;' +
+          'height:auto !important;min-height:0 !important;padding:0 !important;margin:0 !important;display:block !important}' +
+          '[data-glass-gflat],[data-glass-ggrid]{margin:0 !important;width:100% !important;max-width:none !important;min-height:0 !important;' +
+          'height:auto !important;border-radius:0 !important;border:0 !important;box-shadow:none !important;outline:none !important}' +
+          '[data-glass-gflat]{padding:0 !important}' +
+          '[data-glass-ggrid]{display:flex !important;align-items:center !important;gap:4px !important;padding:6px 8px !important;box-sizing:border-box !important}' +
+          '[data-glass-gcell="text"]{flex:1 1 auto !important;min-width:0 !important;margin:0 !important;padding:0 6px !important;' +
+          'display:block !important;height:auto !important;min-height:0 !important}' +
+          '[data-glass-gcell="text"] *{margin:0 !important;min-height:0 !important;max-width:none !important;' +
+          '-webkit-mask-image:none !important;mask-image:none !important}' +
+          '[data-glass-gcell="text"] > :not(:has(textarea)){display:none !important}' +
+          '[data-glass-gcell="text"] textarea{width:100% !important}' +
+          '[data-glass-gcell="keep"]{flex:none !important;display:flex !important;align-items:center !important;margin:0 !important;padding:0 !important}' +
+          (G.topInset > 0
+            // Room for the window's own buttons. (A fade mask, as on ChatGPT,
+            // would also fade the input strip, which lives inside the same box.)
+            ? 'body{padding-top:' + Math.round(G.topInset) + 'px !important;box-sizing:border-box !important}'
             : '')
         : '');
   }
@@ -299,6 +323,7 @@ let glassScript = #"""
   let lastOpen = null;
   let lastKeep = null;
   function findSidebar() {
+    if (SITE === 'google') return document.querySelector('[role="navigation"][aria-label="AI Mode history"]');
     let el = document.querySelector(SIDEBAR);
     if (!el) return null;
     while (el.parentElement && el.parentElement !== document.body) {
@@ -313,6 +338,12 @@ let glassScript = #"""
   // "Show sidebar", a toggle with aria-expanded), so match loosely.
   const SIDEBAR_WORDS = { Open: /^(open|show|expand)\b.*sidebar/i, Close: /^(close|hide|collapse)\b.*sidebar/i };
   function sidebarButton(kind) {
+    // Google's history drawer has one button for both directions. It still
+    // answers a click while zen hides the bar it sits in.
+    if (SITE === 'google') {
+      const close = kind === 'Close' && [...document.querySelectorAll('button[aria-label="Close sidebar"]')].find((b) => b.offsetWidth > 0);
+      return close || document.querySelector('a[role="button"][aria-label="AI Mode history"], [role="button"][aria-label="AI Mode history"]');
+    }
     const list = document.querySelectorAll(
       'button[aria-label*="sidebar" i], button[data-testid*="sidebar"], button[aria-controls*="sidebar"]');
     for (const b of list) {
@@ -331,7 +362,8 @@ let glassScript = #"""
     const sb = findSidebar();
     if (sb) {
       const r = sb.getBoundingClientRect();
-      if (r.width > 120 && r.right > 0 && getComputedStyle(sb).visibility !== 'hidden') return true;
+      // Mostly on screen: a closed drawer can leave a sliver inside the window.
+      if (r.width > 120 && r.left > -r.width / 2 && getComputedStyle(sb).visibility !== 'hidden') return true;
     }
     return !!document.querySelector('button[aria-controls*="sidebar"][aria-expanded="true"]');
   }
@@ -458,9 +490,109 @@ let glassScript = #"""
     document.querySelectorAll('[data-glass-actions]').forEach((el) => el.removeAttribute('data-glass-actions'));
     afterChecked = new WeakSet();
   }
+  const G_MARKS = ['data-glass-gdock', 'data-glass-gflat', 'data-glass-ggrid', 'data-glass-gcell', 'data-glass-zenhide', 'data-glass-actions'];
+  function undoGoogle() {
+    for (const a of G_MARKS) for (const el of document.querySelectorAll('[' + a + ']')) el.removeAttribute(a);
+  }
+  // Zen for Google's AI Mode. Google's class names are scrambled and change, so
+  // everything is found by role, label and layout instead.
+  function compactGoogle() {
+    if (!G.zen) {
+      if (document.querySelector(G_MARKS.map((a) => '[' + a + ']').join(','))) undoGoogle();
+      return;
+    }
+    try {
+      for (const b of document.querySelectorAll(
+          'button[aria-label="Copy text"], button[aria-label="Good response"], button[aria-label^="Copy "], button[aria-label^="Edit "]')) {
+        if (b.closest('[data-glass-actions]') || b.closest('pre')) continue;
+        let e = b;
+        // Up through wrappers that hold nothing but icons.
+        for (let p = e.parentElement; p && p.offsetHeight <= 60 && !p.matches('[role="main"], body') &&
+             !p.querySelector('textarea') && !p.innerText.trim(); p = e.parentElement) e = p;
+        e.setAttribute('data-glass-actions', '');
+      }
+    } catch (e) { G.lastError = 'google actions: ' + e; }
+    try {
+      // The row of search tabs and the history button can sit outside <header>.
+      const drawer = findSidebar();
+      for (const nav of document.querySelectorAll('[role="navigation"]')) {
+        if (nav === drawer || nav.offsetWidth === 0 || nav.querySelector('textarea') || (drawer && drawer.contains(nav))) continue;
+        if (nav.querySelector('a[href*="udm="], a[href*="tbm="], [role="link"]')) nav.setAttribute('data-glass-zenhide', '');
+      }
+      for (const b of document.querySelectorAll('[role="button"][aria-label="AI Mode history"], a[aria-label^="Google Account"]')) {
+        if (b.offsetWidth > 0 && !(drawer && drawer.contains(b))) b.setAttribute('data-glass-zenhide', '');
+      }
+    } catch (e) { G.lastError = 'google bar: ' + e; }
+    const t = [...document.querySelectorAll('textarea')].find((x) => x.offsetWidth > 0);
+    if (!t) return;
+    // Marks left on an input box the page has since replaced or rebuilt.
+    const stale = [...document.querySelectorAll('[data-glass-ggrid],[data-glass-gdock]')].some((el) => !el.contains(t));
+    if (stale) {
+      for (const a of G_MARKS) {
+        if (a === 'data-glass-actions') continue;
+        for (const el of document.querySelectorAll('[' + a + ']')) el.removeAttribute(a);
+      }
+    }
+    const label = (b) => b.getAttribute('aria-label') || '';
+    // The input box: the nearest rounded ancestor; its dock: the fixed bar holding it.
+    let box = null, dock = null;
+    for (let p = t.parentElement; p && p !== document.body; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (!box && parseFloat(cs.borderTopLeftRadius) >= 12) box = p;
+      if (cs.position === 'fixed') { dock = p; break; }
+    }
+    const scope = dock || box;
+    if (!scope) return;
+    // The dictate button nearest the text: the one sharing the smallest box with it.
+    const near = (b) => { let n = 0; for (let p = t; p && !p.contains(b); p = p.parentElement) n++; return n; };
+    const mic = [...scope.querySelectorAll('button, [role="button"]')]
+      .filter((b) => b.offsetWidth > 0 && /microphone|dictat|listening/i.test(label(b)))
+      .sort((a, b) => near(a) - near(b))[0];
+    let grid = t.parentElement;
+    if (mic) while (grid && grid !== scope && !grid.contains(mic)) grid = grid.parentElement;
+    else grid = box;
+    if (!grid) return;
+    grid.setAttribute('data-glass-ggrid', '');
+    for (const c of grid.children) {
+      if (c.contains(t)) {
+        c.setAttribute('data-glass-gcell', 'text');
+        for (const b of c.querySelectorAll('button, [role="button"]')) b.setAttribute('data-glass-zenhide', '');
+      } else if (mic && c.contains(mic)) {
+        c.setAttribute('data-glass-gcell', 'keep');
+        for (const b of c.querySelectorAll('button, [role="button"]')) {
+          if (b !== mic && !b.contains(mic) && !mic.contains(b)) b.setAttribute('data-glass-zenhide', '');
+        }
+      } else c.setAttribute('data-glass-zenhide', '');
+    }
+    // Thin fades laid over the text.
+    for (const el of grid.querySelectorAll('*')) {
+      if (!el.contains(t) && el.offsetHeight > 0 && el.offsetHeight <= 12 && !el.textContent.trim() &&
+          getComputedStyle(el).position === 'absolute') el.setAttribute('data-glass-zenhide', '');
+    }
+    // The empty space the hidden top bar leaves above the conversation.
+    try {
+      const drawer = findSidebar();
+      for (let p = document.querySelector('[role="main"]'); p && p !== document.body && p.parentElement; p = p.parentElement) {
+        for (const sib of p.parentElement.children) {
+          if (sib === p) break;
+          if (sib.offsetHeight > 0 && !sib.innerText.trim() && !sib.contains(t) && !(drawer && (sib.contains(drawer) || drawer.contains(sib))) &&
+              getComputedStyle(sib).position !== 'fixed') sib.setAttribute('data-glass-zenhide', '');
+        }
+      }
+    } catch (e) { G.lastError = 'google gap: ' + e; }
+    if (!dock) return; // not docked (the start page): the box stays where the page put it
+    for (let p = grid; p && p !== dock; p = p.parentElement) {
+      if (p !== grid) p.setAttribute('data-glass-gflat', '');
+      for (const sib of p.parentElement.children) {
+        if (sib !== p && !sib.contains(t)) sib.setAttribute('data-glass-zenhide', '');
+      }
+    }
+    dock.setAttribute('data-glass-gdock', '');
+  }
+
   function compact() {
-    // The one-line input strip is built around ChatGPT's input box.
-    if (SITE !== 'chatgpt') return;
+    // ChatGPT and Google build their input boxes differently.
+    if (SITE === 'google') return compactGoogle();
     // Outside zen there is nothing to arrange, only (once) something to undo.
     if (!G.zen && !document.querySelector('[data-glass-row],[data-glass-strip],[data-glass-flat],[data-glass-zenhide]')) return;
     // The icon rows and the input box are separate jobs: a surprise in one
@@ -609,6 +741,21 @@ let glassScript = #"""
   let queued = new Set(), timer = 0, lastFlush = 0, lastMark = 0, markTimer = 0;
   function mark() {
     if (SITE === 'google') {
+      // Your own message never gets a bubble here either. Google marks it for
+      // screen readers with a hidden "You said:" heading.
+      try {
+        for (const h of document.querySelectorAll('[role="main"] h2, [role="main"] h3')) {
+          if (!/^You said/.test(h.textContent) || !h.parentElement) continue;
+          for (const el of h.parentElement.querySelectorAll('*')) {
+            if (el.hasAttribute('data-glass-bubble') || el.closest('[data-glass-actions]')) continue;
+            const c = getComputedStyle(el).backgroundColor;
+            if (alphaOf(c) > 0.05 && el.offsetWidth > 0 && !el.matches('button, [role="button"]')) {
+              el.setAttribute('data-glass-bubble', '');
+              el.style.setProperty('background-color', 'transparent', 'important');
+            }
+          }
+        }
+      } catch (e) { G.lastError = 'google bubble: ' + e; }
       // The input hint carries the app's name here too.
       for (const t of document.querySelectorAll('textarea[placeholder^="Ask"]')) {
         if (t.placeholder !== 'Ask Glassglow') t.placeholder = 'Ask Glassglow';

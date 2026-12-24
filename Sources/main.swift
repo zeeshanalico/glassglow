@@ -76,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     let listener = Listener()
     var ranListenTests = false
     var ranDebugAfterLoad = false
+    var wentToSecondURL = false
     var providerButton: NSButton!
     var providerItem: NSMenuItem?
     var sidebarOpen = false
@@ -394,8 +395,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /// Zen with the sidebar closed: the page runs up under the title bar.
     // The page keeps its full height while the sidebar is open (the sidebar
     // gets top padding instead), so opening it does not make the page jump.
-    var fullZen: Bool { zen && onChatGPT && !onGoogle && !headerKept }
-    var onGoogle = false // zen's layout is built for ChatGPT only
+    var fullZen: Bool { zen && onChatGPT && !headerKept }
+    var onGoogle = false
 
     /// Title-bar height over the page, in page pixels; 0 when the page sits below it.
     var topInset: CGFloat {
@@ -964,6 +965,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /// Checks used while developing; they run only when asked for by environment variable.
     func runListenTests() {
         let env = ProcessInfo.processInfo.environment
+        if let next = env["GLASS_DEBUG_THEN_URL"].flatMap(URL.init(string:)), !wentToSecondURL {
+            // Go on to a second page first, to check moving between sites.
+            wentToSecondURL = true
+            webView.load(URLRequest(url: next))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self.runListenTests() }
+            return
+        }
         if let js = env["GLASS_DEBUG_EVAL"] {
             // A function body: it may await, so a check can wait for the page to settle.
             webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { result in
@@ -1231,7 +1239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.runListenTests() }
         }
         guard let path = ProcessInfo.processInfo.environment["GLASS_DEBUG_SNAPSHOT"] else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["GLASS_DEBUG_SNAPSHOT_DELAY"] ?? "") ?? 5)) {
             webView.evaluateJavaScript("window.__glass ? window.__glass.stats() : 'no glass script'") { result, error in
                 print("GLASS_STATS", result ?? error ?? "nil", "URL", webView.url?.host ?? "-")
                 fflush(stdout)
