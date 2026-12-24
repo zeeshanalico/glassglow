@@ -75,6 +75,9 @@ let glassScript = #"""
         // the window's title bar, text fades out before it reaches the buttons.
         ? HEADER + '{opacity:0 !important;pointer-events:none !important}' +
           '[data-glass-fine],[data-glass-actions],[data-glass-zenhide],[data-glass-noafter]::after{display:none !important}' +
+          // The input box as a plain strip: no border, no rounded corners.
+          '[data-glass-strip],[data-glass-strip] :not(button):not([role="button"]){border-radius:0 !important;' +
+          'box-shadow:none !important;border-color:transparent !important;outline:none !important}' +
           // One line of text until more is typed.
           '[data-glass-cell="text"]{padding-top:5px !important;padding-bottom:5px !important}' +
           '[data-glass-cell="text"] *{min-height:0 !important;margin-top:0 !important;margin-bottom:0 !important;' +
@@ -119,7 +122,10 @@ let glassScript = #"""
       (!elevatedRoot || elevatedRoot.contains(parent));
 
     let value, blur = false;
-    if (sameAsParent) {
+    if (!isBody && !side && el.matches(USER_BUBBLE)) {
+      // Your own message never gets a bubble, whatever the opacity is set to.
+      value = 'transparent';
+    } else if (sameAsParent) {
       // The ancestor already supplies this tint; painting again would stack.
       value = 'transparent';
       // Bars that content scrolls underneath get a blur so text stays readable.
@@ -440,13 +446,32 @@ let glassScript = #"""
       for (let p = form; p && p !== document.body; p = p.parentElement) {
         if (!p.hasAttribute('data-glass-flat')) flat(p, true);
         // The page also pads below the box with an empty ::after block.
+        if (p === form) continue;
         if (!p.hasAttribute('data-glass-noafter')) {
           const after = getComputedStyle(p, '::after');
           const h = parseFloat(after.height);
           if (after.content !== 'none' && after.display === 'block' && h > 0 && h < 80) p.setAttribute('data-glass-noafter', '');
         }
       }
+      // A borderless strip from one side of the window to the other: pull the
+      // form out to both edges by however far it currently falls short.
+      form.setAttribute('data-glass-strip', '');
+      form.style.setProperty('width', 'auto', 'important');
+      form.style.setProperty('max-width', 'none', 'important');
+      form.style.setProperty('align-self', 'stretch', 'important');
+      const r = form.getBoundingClientRect();
+      const pull = (side, gap) => {
+        if (Math.abs(gap) < 0.5) return;
+        const now = parseFloat(form.style.getPropertyValue(side)) || 0;
+        form.style.setProperty(side, Math.max(-600, Math.min(0, now - gap)) + 'px', 'important');
+      };
+      pull('margin-left', r.left);
+      pull('margin-right', document.documentElement.clientWidth - r.right);
     } else {
+      for (const f of document.querySelectorAll('[data-glass-strip]')) {
+        for (const prop of ['width', 'max-width', 'align-self', 'margin-left', 'margin-right']) f.style.removeProperty(prop);
+        f.removeAttribute('data-glass-strip');
+      }
       for (const g of document.querySelectorAll('[data-glass-row]')) {
         for (const prop of ROW) g.style.removeProperty(prop);
         g.removeAttribute('data-glass-row');

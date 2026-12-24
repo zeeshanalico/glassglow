@@ -799,7 +799,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func runListenTests() {
         let env = ProcessInfo.processInfo.environment
         if let js = env["GLASS_DEBUG_EVAL"] {
-            webView.evaluateJavaScript(js) { value, error in dlog("eval:", value ?? error ?? "nil") }
+            // A function body: it may await, so a check can wait for the page to settle.
+            webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { result in
+                switch result {
+                case .success(let value): dlog("eval:", value)
+                case .failure(let error): dlog("eval:", error)
+                }
+            }
         }
         if let path = env["GLASS_TEST_AUDIO"] {
             let url = URL(fileURLWithPath: path)

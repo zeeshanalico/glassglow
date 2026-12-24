@@ -13,6 +13,13 @@ test.describe('glass', () => {
     expect(await backgroundAlpha(page, 'body')).toBe(0);
   });
 
+  test("the user's bubble stays clear when the opacity is raised", async ({ page }) => {
+    await open(page);
+    await painted(page);
+    await page.evaluate(() => window.__glass.setAlpha(80));
+    expect(await backgroundAlpha(page, BUBBLE)).toBe(0);
+  });
+
   test("the user's bubble has no background, even when the page builds it as a button", async ({ page }) => {
     await open(page);
     await painted(page);
@@ -77,7 +84,6 @@ test.describe('glass', () => {
     await painted(page);
     await page.evaluate(() => window.__glass.setAlpha(60));
     expect(await backgroundAlpha(page, 'body')).toBeCloseTo(0.6, 2);
-    expect(await backgroundAlpha(page, BUBBLE)).toBeCloseTo(0.6, 2);
     // The input box is a panel: it keeps its own light tint whatever the slider says.
     expect(await backgroundAlpha(page, 'form')).toBeCloseTo(0.12, 2);
     await page.evaluate(() => window.__glass.setAlpha(0));
@@ -265,7 +271,8 @@ test.describe('panels', () => {
     await open(page);
     await painted(page);
     const box = await page.locator('form').boundingBox();
-    await expect.poll(() => panels(page)).toEqual([[Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height), 24]]);
+    const radius = await page.evaluate(() => Math.round(parseFloat(getComputedStyle(document.querySelector('form')).borderTopLeftRadius)));
+    await expect.poll(() => panels(page)).toEqual([[Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height), radius]]);
   });
 
   test('the open sidebar is reported, and dropped again when it closes', async ({ page }) => {
@@ -320,6 +327,10 @@ test.describe('compact zen layout', () => {
     await page.waitForSelector('[data-glass-row]');
     const form = await page.locator('form').boundingBox();
     expect(Math.round(form.y + form.height)).toBe(page.viewportSize().height);
+    // ...and runs from one side of the window to the other, with square corners.
+    await expect.poll(async () => Math.round((await page.locator('form').boundingBox()).x)).toBe(0);
+    expect(Math.round((await page.locator('form').boundingBox()).width)).toBe(page.viewportSize().width);
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('form')).borderTopLeftRadius)).toBe('0px');
     await page.evaluate(() => window.__glass.setZen(false));
     const after = await page.locator('form').boundingBox();
     expect(after.y + after.height).toBeLessThan(page.viewportSize().height - 10);
