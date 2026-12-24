@@ -64,7 +64,7 @@ final class SystemAudioTap {
         let outputUID: String
         do { outputUID = try Self.defaultOutputUID() } catch { stop(); throw error }
         let aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Glass Chat Listener",
+            kAudioAggregateDeviceNameKey: "Glassglow Listener",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
             kAudioAggregateDeviceIsPrivateKey: true,

@@ -396,3 +396,22 @@ test('zen: the page keeps its place when the sidebar opens', async ({ page }) =>
   const after = await page.locator('main').boundingBox();
   expect(after.y).toBe(before.y);
 });
+
+test('the input hint carries the app name, other hints are left alone', async ({ page }) => {
+  await open(page);
+  await painted(page);
+  await page.addStyleTag({ content: 'p.placeholder::before { content: attr(data-placeholder); }' });
+  const hints = await page.evaluate(() => {
+    const form = document.querySelector('form');
+    const read = (text) => {
+      const p = document.createElement('p');
+      p.className = 'placeholder';
+      p.setAttribute('data-placeholder', text);
+      form.appendChild(p);
+      return getComputedStyle(p, '::before').content;
+    };
+    return [read('Ask ChatGPT'), read('Describe an image')];
+  });
+  expect(hints[0]).toContain('Ask Glassglow');
+  expect(hints[1]).toContain('Describe an image');
+});

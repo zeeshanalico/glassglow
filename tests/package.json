@@ -1,7 +1,7 @@
 {
-  "name": "glass-chat-tests",
+  "name": "glassglow-tests",
   "private": true,
-  "description": "UI tests for the page script Glass Chat injects into ChatGPT",
+  "description": "UI tests for the page script Glassglow injects into ChatGPT",
   "scripts": {
     "test": "playwright test",
     "setup": "playwright install webkit"

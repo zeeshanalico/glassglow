@@ -70,6 +70,8 @@ let glassScript = #"""
       // The open sidebar lies over the conversation; blur what is under it.
       SIDEBAR + '{-webkit-backdrop-filter:blur(22px) saturate(1.3) !important;backdrop-filter:blur(22px) saturate(1.3) !important}' +
       textRule() +
+      // The input hint carries the app's name instead of the site's.
+      'form [data-placeholder^="Ask"]::before{content:"Ask Glassglow" !important}' +
       (G.zen
         // Zen: the page's own header is gone, and when the page runs up under
         // the window's title bar, text fades out before it reaches the buttons.

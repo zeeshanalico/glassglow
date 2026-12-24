@@ -1,16 +1,16 @@
 #!/bin/bash
-# Builds "Glass Chat.app" next to this script.
+# Builds "Glassglow.app" next to this script.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="Glass Chat.app"
+APP="Glassglow.app"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/GlassChat" Sources/*.swift \
+swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/Glassglow" Sources/*.swift \
     -framework Cocoa -framework WebKit -framework Carbon
 
 cp Info.plist "$APP/Contents/Info.plist"

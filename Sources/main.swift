@@ -10,7 +10,7 @@ func CGSMainConnectionID() -> Int32
 @_silgen_name("CGSSetWindowBackgroundBlurRadius")
 func CGSSetWindowBackgroundBlurRadius(_ connection: Int32, _ window: Int, _ radius: Int) -> Int32
 
-let appName = "Glass Chat"
+let appName = "Glassglow"
 let debugLog = ProcessInfo.processInfo.environment["GLASS_DEBUG_LOG"] != nil
 func dlog(_ items: Any...) {
     guard debugLog else { return }
@@ -523,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         webView.evaluateJavaScript("window.__glass ? window.__glass.stats() : 'no glass script'") { result, error in
             let page = (result as? String) ?? String(describing: error ?? "nil" as Any)
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-            let text = "Glass Chat \(version) zen=\(self.zen) fullZen=\(self.fullZen) sidebarOpen=\(self.sidebarOpen) headerKept=\(self.headerKept) style=\(self.glassStyle)\n\(page)"
+            let text = "Glassglow \(version) zen=\(self.zen) fullZen=\(self.fullZen) sidebarOpen=\(self.sidebarOpen) headerKept=\(self.headerKept) style=\(self.glassStyle)\n\(page)"
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             self.statusLabel.stringValue = "Diagnostics copied; paste them to whoever is helping"
@@ -1022,7 +1022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let id = EventHotKeyID(signature: OSType(0x474C_4153), id: 1)
         let status = RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey), id,
                                          GetApplicationEventTarget(), 0, &hotKeyRef)
-        if status != noErr { NSLog("Glass Chat: could not register the global hotkey (%d)", status) }
+        if status != noErr { NSLog("Glassglow: could not register the global hotkey (%d)", status) }
         // Control+Option+R starts and stops a recording from any app.
         var recordRef: EventHotKeyRef?
         let recordID = EventHotKeyID(signature: OSType(0x474C_4153), id: 2)
@@ -1203,7 +1203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         downloadTargets.removeValue(forKey: ObjectIdentifier(download))
-        NSLog("Glass Chat: download failed: %@", error.localizedDescription)
+        NSLog("Glassglow: download failed: %@", error.localizedDescription)
     }
 
     // MARK: Page dialogs, file picker, microphone

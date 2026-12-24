@@ -1,8 +1,14 @@
-# Glass Chat
+# Glassglow
 
 A small native macOS app that shows ChatGPT in a see-through glass window.
 It uses your normal ChatGPT account in an embedded web view: no API key and no
 extra subscription.
+
+**[Download and install guide](https://zeeshanalico.github.io/glassglow/)**
+
+Glassglow is an independent project. It is not affiliated with, endorsed by or
+sponsored by OpenAI; ChatGPT is a trademark of OpenAI. The app only displays
+chatgpt.com, and you sign in there yourself.
 
 - Clear or blurred window, with adjustable background opacity and blur
 - Zen mode: only the conversation and the input box, filling the whole window
@@ -20,36 +26,36 @@ extra subscription.
 
 ### Option 1: download the app
 
-1. Open the [latest release](../../releases/latest) and download `Glass-Chat.zip`.
-2. Unzip it and drag **Glass Chat** into your Applications folder.
+1. Download [Glassglow.zip](https://github.com/zeeshanalico/glassglow/releases/latest/download/Glassglow.zip).
+2. Unzip it and drag **Glassglow** into your Applications folder.
 3. The app is not notarised by Apple, so the first launch needs one extra step:
    right-click the app, choose **Open**, then **Open** again. If macOS still
    refuses, run this once:
 
    ```bash
-   xattr -dr com.apple.quarantine "/Applications/Glass Chat.app"
+   xattr -dr com.apple.quarantine "/Applications/Glassglow.app"
    ```
 
 ### Option 2: build it yourself
 
 ```bash
-git clone https://github.com/zeeshanalico/glass-chat.git
+git clone https://github.com/zeeshanalico/glassglow.git
 ```
 
 ```bash
-cd glass-chat && ./build.sh
+cd glassglow && ./build.sh
 ```
 
 ```bash
-cp -R "Glass Chat.app" /Applications/
+cp -R "Glassglow.app" /Applications/
 ```
 
 `build.sh` compiles the Swift sources, draws the icon and signs the app for
-local use. It produces `Glass Chat.app` next to the script.
+local use. It produces `Glassglow.app` next to the script.
 
 ## First run
 
-1. Open **Glass Chat** from Applications.
+1. Open **Glassglow** from Applications.
 2. Sign in to ChatGPT in the window. Google, Apple and Microsoft sign-in open in
    a normal solid window and close themselves when done.
 3. The first time you use Listen, macOS asks for permission:
@@ -145,7 +151,7 @@ the address of the open chat but none of its text.
 - **A part of the page turned solid or dark.** ChatGPT changes its page often.
   Press Cmd+R to reload; if it stays, the page script in `Sources/Glass.swift`
   needs adjusting.
-- **Recording says no sound was heard.** Allow Glass Chat under System Settings ›
+- **Recording says no sound was heard.** Allow Glassglow under System Settings ›
   Privacy & Security › Screen & System Audio Recording, then try again.
 - **The text was copied instead of typed.** The input box could not be found;
   paste with Cmd+V.

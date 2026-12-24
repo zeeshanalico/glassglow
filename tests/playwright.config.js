@@ -1,4 +1,4 @@
-// Glass Chat shows ChatGPT in a WKWebView, so the tests run in WebKit.
+// Glassglow shows ChatGPT in a WKWebView, so the tests run in WebKit.
 const { defineConfig, devices } = require('@playwright/test');
 
 module.exports = defineConfig({
