@@ -102,12 +102,26 @@
   summary { cursor: pointer; color: var(--amber); width: fit-content; }
   pre { margin: .6rem 0 0; padding: .7rem .9rem; border-radius: 8px; background: rgba(255, 255, 255, .08); overflow-x: auto; color: var(--ink); }
   code { font: .85rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  /* Shortcuts: one row per action, keys on the right. */
+  .keys { grid-column: 1 / -1; }
+  .keys .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 3.5rem; }
+  .keys h3 { font-size: 1rem; font-weight: 650; margin: 0 0 .6rem; color: var(--soft); }
+  .keys ul { list-style: none; margin: 0 0 1.6rem; padding: 0; }
+  .keys li { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: .6rem 0; border-top: 1px solid var(--line); }
+  .keys li span:last-child { white-space: nowrap; }
+  .keys small { color: var(--soft); }
+  kbd {
+    font: 600 .8rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink);
+    display: inline-block; padding: .32rem .5rem; margin-left: .2rem; border-radius: 6px;
+    background: rgba(255, 255, 255, .1); border: 1px solid var(--line); border-bottom-width: 2px;
+  }
   footer { border-top: 1px solid var(--line); padding-block: 1.6rem 3rem; color: var(--soft); font-size: .88rem; }
   footer p { margin: 0 0 .6rem; max-width: 46rem; }
 
   @media (max-width: 760px) {
     .hero { grid-template-columns: 1fr; gap: 2.5rem; padding-block: 3.5rem 3rem; }
     .rest { grid-template-columns: 1fr; gap: 3rem; padding-block: 3rem 2rem; }
+    .keys .cols { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -161,11 +175,41 @@
         <dt>One keystroke away</dt><dd>Control+Option+Space shows or hides it from any app.</dd>
       </dl>
     </section>
+
+    <section class="keys">
+      <h2>Shortcuts</h2>
+      <div class="cols">
+        <div>
+          <h3>From any app</h3>
+          <ul>
+            <li><span>Show or hide Glassglow</span><span><kbd>Control</kbd><kbd>Option</kbd><kbd>Space</kbd></span></li>
+            <li><span>Start or stop recording the Mac's sound</span><span><kbd>Control</kbd><kbd>Option</kbd><kbd>R</kbd></span></li>
+            <li><span>Dictate, press again to send <small>(from 2.3)</small></span><span><kbd>Control</kbd><kbd>Option</kbd><kbd>D</kbd></span></li>
+          </ul>
+          <h3>Recording</h3>
+          <ul>
+            <li><span>Discard the recording</span><span><kbd>Control</kbd><kbd>Option</kbd><kbd>Delete</kbd></span></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Inside the window</h3>
+          <ul>
+            <li><span>Zen mode</span><span><kbd>Control</kbd><kbd>Command</kbd><kbd>Z</kbd></span></li>
+            <li><span>Show or hide the sidebar</span><span><kbd>Shift</kbd><kbd>Command</kbd><kbd>S</kbd></span></li>
+            <li><span>Switch between ChatGPT and Google</span><span><kbd>Shift</kbd><kbd>Command</kbd><kbd>G</kbd></span></li>
+            <li><span>New chat</span><span><kbd>Command</kbd><kbd>N</kbd></span></li>
+            <li><span>Reload</span><span><kbd>Command</kbd><kbd>R</kbd></span></li>
+            <li><span>Back, forward</span><span><kbd>Command</kbd><kbd>[</kbd><kbd>]</kbd></span></li>
+            <li><span>Larger, smaller, normal text</span><span><kbd>Command</kbd><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd></span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
   </div>
 
   <footer class="wrap">
     <p id="visits" hidden>Visits to this page: <b id="count"></b></p>
-    <p><a href="https://github.com/zeeshanalico/glassglow#readme">Shortcuts, troubleshooting and building from source</a> are in the README.</p>
+    <p><a href="https://github.com/zeeshanalico/glassglow#readme">Troubleshooting and building from source</a> are in the README.</p>
     <p>Glassglow is an independent project, not affiliated with, endorsed by or sponsored by OpenAI or Google. ChatGPT is a trademark of OpenAI; Google is a trademark of Google LLC. The app only displays chatgpt.com and google.com in a web view; your chats stay between you and those services.</p>
   </footer>
 </main>
