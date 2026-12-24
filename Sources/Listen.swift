@@ -448,7 +448,7 @@ final class Listener {
             needQuietFirst = false
             onStatus?("Waiting for sound…", false)
         } else if !on, state == .armed {
-            tap.stop()
+            stopTap()
             state = .idle
             onStatus?("", false)
         }
@@ -478,14 +478,14 @@ final class Listener {
     func toggle() {
         switch state {
         case .idle, .armed:
-            if tap.isRunning { return beginRecording(heard: false) }
+            if tapOn && tap.isRunning { return beginRecording(heard: false) }
             // Setting up the tap takes a few seconds, and must not freeze the
             // window or claim to be recording before it is.
             guard !starting else { return }
             starting = true
             onStatus?("Starting…", false)
             let pressed = Date()
-            DispatchQueue.global(qos: .userInitiated).async {
+            tapWork.async {
                 var problem: Error?
                 do {
                     try self.tap.start(on: self.queue) { [weak self] buffer in self?.receive(buffer) }
@@ -497,6 +497,7 @@ final class Listener {
                         self.onStatus?("Can't record the Mac's sound: \(problem)", false)
                         return self.clearStatus(after: 6)
                     }
+                    self.tapOn = true
                     guard self.state == .idle || self.state == .armed else { return }
                     self.beginRecording(heard: false)
                 }
@@ -540,10 +541,22 @@ final class Listener {
 
     // MARK: Recording
 
+    /// Every start and stop of the tap goes through this queue, in order.
+    private let tapWork = DispatchQueue(label: "local.glasschat.tap", qos: .userInitiated)
+    private var tapOn = false
+
+    /// Tearing the tap down can take a moment; it must not hold up the window.
+    private func stopTap() {
+        tapOn = false
+        tapWork.async { self.tap.stop() }
+    }
+
     private func startTap() -> Bool {
-        if tap.isRunning { return true }
+        if tapOn && tap.isRunning { return true }
         do {
-            try tap.start(on: queue) { [weak self] buffer in self?.receive(buffer) }
+            // After any stop still in progress, so the two never overlap.
+            try tapWork.sync { try tap.start(on: queue) { [weak self] buffer in self?.receive(buffer) } }
+            tapOn = true
             return true
         } catch {
             onStatus?("Can't record the Mac's sound: \(error)", false)
@@ -662,7 +675,7 @@ final class Listener {
         mic.stop()
         updateWatchdog()
         // Nothing more to capture: don't keep tapping the Mac's sound while transcribing.
-        if !autoListen { tap.stop() }
+        if !autoListen { stopTap() }
         let length = Date().timeIntervalSince(recordStart)
         let heard = heardSound
         dlog("listen finish:", reason, "seconds:", length)
@@ -675,6 +688,8 @@ final class Listener {
 
     private func process(_ url: URL, length: TimeInterval, heard: Bool) {
         let cleanUp = { try? FileManager.default.removeItem(at: url) }
+        // Cancelled in the moment between stopping and getting here.
+        guard state == .processing else { _ = cleanUp(); return dropLive() }
         guard heard, length >= 1.5 else {
             _ = cleanUp()
             dropLive()
@@ -730,7 +745,7 @@ final class Listener {
             quietSince = nil
             loudSince = nil
         } else {
-            tap.stop()
+            stopTap()
             state = .idle
         }
         updateWatchdog()

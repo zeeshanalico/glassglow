@@ -243,6 +243,29 @@ let glassScript = #"""
     rootNode.querySelectorAll('*').forEach(treat);
   }
 
+  // The same check over the whole page, in short slices so a long conversation
+  // never holds the page up: a few milliseconds of work, then a pause.
+  let sweeping = false;
+  function sweep() {
+    if (sweeping || !document.body) return;
+    sweeping = true;
+    treat(document.body);
+    const list = document.body.querySelectorAll('*');
+    let i = 0;
+    const step = () => {
+      const t0 = performance.now();
+      try {
+        while (i < list.length) {
+          const el = list[i++];
+          if (el.isConnected) treat(el);
+          if (i % 25 === 0 && performance.now() - t0 > 5) break;
+        }
+      } catch (e) { G.lastError = 'sweep: ' + e; i = list.length; }
+      if (i < list.length) setTimeout(step, 40); else sweeping = false;
+    };
+    step();
+  }
+
   // Re-read the real background of everything already treated, in case a
   // class change (theme switch, selection state) gave it a new colour.
   function revalidate() {
@@ -385,7 +408,37 @@ let glassScript = #"""
   // Zen keeps the conversation as large as possible: the row of icons under
   // each reply is hidden, and the input box becomes a single line sitting on
   // the bottom edge of the window.
+  let afterChecked = new WeakSet();
+  const ZEN_ROW = ['grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'align-items', 'padding-bottom', 'padding-top'];
+  const ZEN_CELL = ['grid-row', 'grid-column', 'grid-area', 'min-height', 'order'];
+  // Puts back everything zen rearranged.
+  function undoZen() {
+    for (const f of document.querySelectorAll('[data-glass-strip]')) {
+      for (const prop of ['width', 'max-width', 'align-self', 'margin-left', 'margin-right', 'transform']) f.style.removeProperty(prop);
+      f.removeAttribute('data-glass-strip');
+      f.removeAttribute('data-glass-drop');
+    }
+    for (const g of document.querySelectorAll('[data-glass-row]')) {
+      for (const prop of ZEN_ROW) g.style.removeProperty(prop);
+      g.removeAttribute('data-glass-row');
+    }
+    for (const c of document.querySelectorAll('[data-glass-cell]')) {
+      for (const prop of ZEN_CELL) c.style.removeProperty(prop);
+      c.removeAttribute('data-glass-cell');
+    }
+    document.querySelectorAll('[data-glass-flat]').forEach((el) => {
+    el.style.removeProperty('padding-bottom');
+    el.style.removeProperty('margin-bottom');
+    el.removeAttribute('data-glass-flat');
+  });
+    document.querySelectorAll('[data-glass-noafter]').forEach((el) => el.removeAttribute('data-glass-noafter'));
+    document.querySelectorAll('[data-glass-zenhide]').forEach((el) => el.removeAttribute('data-glass-zenhide'));
+    document.querySelectorAll('[data-glass-actions]').forEach((el) => el.removeAttribute('data-glass-actions'));
+    afterChecked = new WeakSet();
+  }
   function compact() {
+    // Outside zen there is nothing to arrange, only (once) something to undo.
+    if (!G.zen && !document.querySelector('[data-glass-row],[data-glass-strip],[data-glass-flat],[data-glass-zenhide]')) return;
     for (const b of document.querySelectorAll(
         'main button[aria-label="Copy"], main button[aria-label="Good response"], main button[aria-label="Read aloud"], ' +
         'main button[aria-label="Edit message"], main [data-testid="copy-turn-action-button"]')) {
@@ -397,7 +450,7 @@ let glassScript = #"""
       if (e !== b) e.setAttribute('data-glass-actions', '');
     }
     const form = document.querySelector('form:has(textarea), form:has([contenteditable])');
-    if (!form) return;
+    if (!form) { if (!G.zen) undoZen(); return; }
     // The input box is a grid: text on the first row, buttons on the second.
     let grid = form.querySelector('[data-glass-row]');
     if (!grid) {
@@ -447,7 +500,8 @@ let glassScript = #"""
         if (!p.hasAttribute('data-glass-flat')) flat(p, true);
         // The page also pads below the box with an empty ::after block.
         if (p === form) continue;
-        if (!p.hasAttribute('data-glass-noafter')) {
+        if (!p.hasAttribute('data-glass-noafter') && !afterChecked.has(p)) {
+          afterChecked.add(p);
           const after = getComputedStyle(p, '::after');
           const h = parseFloat(after.height);
           if (after.content !== 'none' && after.display === 'block' && h > 0 && h < 80) p.setAttribute('data-glass-noafter', '');
@@ -459,29 +513,30 @@ let glassScript = #"""
       form.style.setProperty('width', 'auto', 'important');
       form.style.setProperty('max-width', 'none', 'important');
       form.style.setProperty('align-self', 'stretch', 'important');
+      // "The window" here is the chat area: beside a docked sidebar in a wide
+      // window, the strip stops at the sidebar's edge.
       const r = form.getBoundingClientRect();
+      const mainEl = form.closest('main');
+      const area = mainEl ? mainEl.getBoundingClientRect()
+        : { left: 0, right: document.documentElement.clientWidth, bottom: innerHeight };
       const pull = (side, gap) => {
         if (Math.abs(gap) < 0.5) return;
         const now = parseFloat(form.style.getPropertyValue(side)) || 0;
-        form.style.setProperty(side, Math.max(-600, Math.min(0, now - gap)) + 'px', 'important');
+        form.style.setProperty(side, Math.max(-4000, Math.min(0, now - gap)) + 'px', 'important');
       };
-      pull('margin-left', r.left);
-      pull('margin-right', document.documentElement.clientWidth - r.right);
+      pull('margin-left', r.left - area.left);
+      pull('margin-right', area.right - r.right);
+      // Where the page centres the box (a new chat in a wide window), slide it
+      // down to the bottom edge.
+      const drop = Math.min(area.bottom, innerHeight) - r.bottom;
+      if (Math.abs(drop) >= 0.5) {
+        const y = Math.max(0, Math.min(3000, (parseFloat(form.getAttribute('data-glass-drop')) || 0) + drop));
+        form.setAttribute('data-glass-drop', y);
+        if (y) form.style.setProperty('transform', 'translateY(' + y + 'px)', 'important');
+        else form.style.removeProperty('transform');
+      }
     } else {
-      for (const f of document.querySelectorAll('[data-glass-strip]')) {
-        for (const prop of ['width', 'max-width', 'align-self', 'margin-left', 'margin-right']) f.style.removeProperty(prop);
-        f.removeAttribute('data-glass-strip');
-      }
-      for (const g of document.querySelectorAll('[data-glass-row]')) {
-        for (const prop of ROW) g.style.removeProperty(prop);
-        g.removeAttribute('data-glass-row');
-      }
-      for (const c of document.querySelectorAll('[data-glass-cell]')) {
-        for (const prop of CELL) c.style.removeProperty(prop);
-        c.removeAttribute('data-glass-cell');
-      }
-      document.querySelectorAll('[data-glass-flat]').forEach((el) => flat(el, false));
-      document.querySelectorAll('[data-glass-noafter]').forEach((el) => el.removeAttribute('data-glass-noafter'));
+      undoZen();
     }
   }
 
@@ -519,12 +574,23 @@ let glassScript = #"""
     }
   }
 
-  let queued = new Set(), timer = 0;
+  let queued = new Set(), timer = 0, lastFlush = 0, lastMark = 0, markTimer = 0;
+  function mark() {
+    markTimer = 0;
+    lastMark = performance.now();
+    for (const step of [markHeaders, markFinePrint, compact]) {
+      try { step(); } catch (e) { G.lastError = step.name + ': ' + e; }
+    }
+  }
   function flush() {
     timer = 0;
+    lastFlush = performance.now();
     const nodes = queued; queued = new Set();
     for (const n of nodes) if (n.isConnected) scan(n);
-    try { markHeaders(); markFinePrint(); compact(); } catch (e) { G.lastError = 'mark: ' + e; }
+    // While a reply streams in this runs many times a second; the layout
+    // checks only need to keep up roughly, so they run at most twice a second.
+    if (performance.now() - lastMark > 500) mark();
+    else if (!markTimer) markTimer = setTimeout(mark, 500);
   }
 
   function start() {
@@ -539,24 +605,41 @@ let glassScript = #"""
       if (queued.size && !timer) timer = setTimeout(flush, 120);
     }).observe(document.documentElement, { childList: true, subtree: true });
 
+    let cycle = 0;
     setInterval(() => {
       if (document.hidden) return;
-      // Each step is independent: a failure in one must not stop the others.
-      for (const step of [revalidate, scan, markFinePrint, markHeaders, compact]) {
-        try { step(); } catch (e) { G.lastError = step.name + ': ' + e; }
-      }
-    }, 3000);
-    setInterval(reportSidebar, 400);
-    setInterval(() => { try { reportPanels(); } catch (e) { G.lastError = 'panels: ' + e; } }, 150);
+      // New content is handled as it arrives; this is the safety net for what
+      // changed without adding anything. It waits while a reply is streaming.
+      if (performance.now() - lastFlush < 1500) return;
+      cycle++;
+      if (cycle % 3 === 0) { try { revalidate(); } catch (e) { G.lastError = 'revalidate: ' + e; } }
+      sweep();
+      mark();
+    }, 4000);
+    setInterval(() => { if (!document.hidden) reportSidebar(); }, 400);
+    setInterval(() => {
+      if (document.hidden) return;
+      try { reportPanels(); } catch (e) { G.lastError = 'panels: ' + e; }
+    }, 250);
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-      setTimeout(() => { revalidate(); scan(); }, 200);
+      setTimeout(() => { revalidate(); sweep(); }, 200);
     });
-    addEventListener('resize', () => { if (!timer) { queued.add(document.body); timer = setTimeout(flush, 300); } });
-    addEventListener('load', () => scan());
+    let resizeTimer = 0;
+    addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => { sweep(); mark(); }, 300);
+    });
+    addEventListener('load', () => sweep());
   }
 
   G.rescan = () => { revalidate(); scan(); markHeaders(); markFinePrint(); compact(); };
-  G.setAlpha = (v) => { G.alpha = v; writeStyle(); };
+  // The slider fires many times a second: move two variables, not the stylesheet.
+  G.setAlpha = (v) => {
+    G.alpha = v;
+    const a = Math.max(0, Math.min(100, v));
+    document.documentElement.style.setProperty('--glass-a', a + '%');
+    document.documentElement.style.setProperty('--glass-p', a / 2 + '%');
+  };
   G.setZen = (v) => { G.zen = !!v; writeStyle(); try { compact(); } catch (e) { G.lastError = 'compact: ' + e; } };
   G.setText = (v) => { G.text = String(v); writeStyle(); };
   // Height of the window's title bar over the page, in page pixels (0 = none).

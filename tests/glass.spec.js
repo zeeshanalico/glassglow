@@ -336,3 +336,16 @@ test.describe('compact zen layout', () => {
     expect(after.y + after.height).toBeLessThan(page.viewportSize().height - 10);
   });
 });
+
+test('zen: an input box the page leaves mid-window is moved to the bottom edge', async ({ page }) => {
+  await open(page, { zen: true });
+  await page.addStyleTag({ content: '#thread-bottom-container { margin-bottom: 200px; }' });
+  await painted(page);
+  await page.evaluate(() => window.__glass.rescan());
+  await expect.poll(async () => {
+    const b = await page.locator('form').boundingBox();
+    return Math.round(b.y + b.height);
+  }).toBe(page.viewportSize().height);
+  await page.evaluate(() => window.__glass.setZen(false));
+  expect(await page.evaluate(() => document.querySelector('form').style.transform)).toBe('');
+});

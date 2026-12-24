@@ -478,6 +478,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
+    /// The page reports panels in its own coordinates, so they move with the window.
+    func windowDidResize(_ notification: Notification) {
+        DispatchQueue.main.async { self.showPanels(self.lastPanels) }
+    }
+
     func roundedMask(_ radius: CGFloat) -> NSImage? {
         guard radius >= 1 else { return nil }
         if let made = maskCache[radius] { return made }
@@ -719,8 +724,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
               let same = 0;
               while (same < cur.length && same < want.length && cur[same] === want[same]) same++;
               // Take back only the part that changed, then type the rest.
-              const extra = Math.min(cur.length - same, 600);
-              for (let i = 0; i < extra; i++) document.execCommand('delete');
+              // ...as one selection and one edit, not a keystroke per character.
+              const extra = Math.min(cur.length - same, 20000);
+              if (extra > 0) {
+                if (el.isContentEditable) {
+                  const sel = getSelection();
+                  for (let i = 0; i < extra; i++) sel.modify('extend', 'backward', 'character');
+                } else {
+                  el.setSelectionRange(el.value.length - extra, el.value.length);
+                }
+                document.execCommand('delete');
+              }
               cur = read();
               same = 0;
               while (same < cur.length && same < want.length && cur[same] === want[same]) same++;
@@ -741,7 +755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             var outcome = "failed"
             if case .success(let value) = result, let value = value as? String { outcome = value }
             if final || outcome != "typed" { dlog("live:", outcome, final ? "final" : "") }
-            if final, !text.isEmpty, outcome == "no-input" || outcome == "failed" {
+            if final, !text.isEmpty, outcome == "no-input" || outcome == "failed" || outcome == "edited" {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
                 self.statusLabel.stringValue = "Copied to the clipboard; paste it with Cmd+V"
