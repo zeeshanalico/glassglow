@@ -717,6 +717,34 @@ let glassScript = #"""
     dock.setAttribute('data-glass-gdock', '');
   }
 
+  // The strip is placed by measuring, so it has to be measured again whenever
+  // the page moves it without adding anything: sending the first message of a
+  // new chat takes the box from mid-window to the bottom, which would leave
+  // the strip pushed below the window edge. Leaving the window's view, or the
+  // page around it changing size, is the cue.
+  let stripWatched = null, stripSeen = null, stripSized = null, stripFrame = 0;
+  function stripMoved() {
+    if (!G.zen || stripFrame) return;
+    stripFrame = requestAnimationFrame(() => {
+      stripFrame = 0;
+      try { compact(); } catch (e) { G.lastError = 'strip moved: ' + e; }
+    });
+  }
+  function watchStrip(el) {
+    if (el === stripWatched) return;
+    stripWatched = el;
+    try {
+      if (stripSeen) stripSeen.disconnect();
+      if (stripSized) stripSized.disconnect();
+      stripSeen = new IntersectionObserver(stripMoved, { threshold: [0, 0.25, 0.5, 0.75, 0.98, 1] });
+      stripSeen.observe(el);
+      stripSized = new ResizeObserver(stripMoved);
+      for (const part of [el.parentElement, el.closest('main'), document.querySelector('#thread-bottom-container')]) {
+        if (part) stripSized.observe(part);
+      }
+    } catch (e) { G.lastError = 'watch strip: ' + e; }
+  }
+
   function compact() {
     // ChatGPT and Google build their input boxes differently.
     if (SITE === 'google') return compactGoogle();
@@ -813,6 +841,7 @@ let glassScript = #"""
       };
       pull('margin-left', r.left - area.left);
       pull('margin-right', area.right - r.right);
+      watchStrip(form);
       // Where the page centres the box (a new chat in a wide window), slide it
       // down to the bottom edge.
       const drop = Math.min(area.bottom, innerHeight) - r.bottom;

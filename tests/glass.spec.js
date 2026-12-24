@@ -965,3 +965,48 @@ test.describe('regressions: ChatGPT zen', () => {
     expect(await page.evaluate(() => getComputedStyle(document.body).opacity)).toBe('1');
   });
 });
+
+test.describe('regressions: ChatGPT strip after the first message', () => {
+  // A new chat centres its input box and zen slides it down. When the first
+  // message is sent the page itself moves the box to the bottom, and the slide
+  // must be taken back at once or the strip sits below the window edge.
+  const offBy = (page) => page.evaluate(() => Math.round(document.querySelector('form').getBoundingClientRect().bottom - innerHeight));
+
+  const centredThenSent = async (page) => {
+    await open(page, { zen: true });
+    await page.addStyleTag({ content: '#thread-bottom-container.centred { position: relative; top: -200px; }' });
+    await page.evaluate(() => document.querySelector('#thread-bottom-container').classList.add('centred'));
+    await painted(page);
+    await page.evaluate(() => window.__glass.rescan());
+    await expect.poll(() => offBy(page)).toBe(0);
+    expect(await page.evaluate(() => document.querySelector('form').style.transform)).toContain('translateY');
+    // The page moves the box down: nothing is added to the document.
+    return page.evaluate(() => new Promise((resolve) => {
+      document.querySelector('#thread-bottom-container').classList.remove('centred');
+      const t0 = performance.now();
+      let worst = 0;
+      const look = () => {
+        const off = Math.round(document.querySelector('form').getBoundingClientRect().bottom - innerHeight);
+        worst = Math.max(worst, off);
+        if (off === 0) return resolve({ ms: Math.round(performance.now() - t0), worst });
+        if (performance.now() - t0 > 3000) return resolve({ ms: -1, worst });
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }));
+  };
+
+  test('the strip is back on the bottom edge within a few frames', async ({ page }) => {
+    const { ms, worst } = await centredThenSent(page);
+    expect(worst).toBeGreaterThan(0); // the page really did push it off the edge
+    expect(ms).toBeGreaterThanOrEqual(0);
+    expect(ms).toBeLessThan(120);
+  });
+
+  test('afterwards the slide is gone, and zen off leaves nothing behind', async ({ page }) => {
+    await centredThenSent(page);
+    expect(await page.evaluate(() => document.querySelector('form').style.transform)).toBe('');
+    await page.evaluate(() => window.__glass.setZen(false));
+    expect(await page.evaluate(() => document.querySelector('form').hasAttribute('data-glass-drop'))).toBe(false);
+  });
+});
