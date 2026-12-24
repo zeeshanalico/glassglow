@@ -3,135 +3,163 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Glassglow: ChatGPT in a glass window for Mac</title>
-<meta name="description" content="Glassglow is a small free Mac app that shows ChatGPT in a see-through glass window. Download and install guide.">
+<title>Glassglow: ChatGPT and Google in a glass window for Mac</title>
+<meta name="description" content="Glassglow is a small free Mac app that shows ChatGPT or Google's AI Mode in a see-through glass window. Download and install guide.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,300..800&display=swap" rel="stylesheet">
 <style>
   :root {
-    --ink: #10131a; --soft: #4b5466; --line: rgba(16,19,26,.12);
-    --card: rgba(255,255,255,.55); --accent: #0b6bcb; --accent-ink: #fff;
-    --bg1: #dfe9f7; --bg2: #f6e9f2; --bg3: #e6f5ee; --code: rgba(16,19,26,.07);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --ink: #eef1f7; --soft: #a9b2c4; --line: rgba(255,255,255,.14);
-      --card: rgba(255,255,255,.07); --accent: #6db3ff; --accent-ink: #06121f;
-      --bg1: #0d1422; --bg2: #1a1224; --bg3: #0c1b1a; --code: rgba(255,255,255,.09);
-    }
+    --night: #0d0f2b;      /* the desktop behind everything */
+    --ink: #f4f2ff;        /* text */
+    --soft: #b9b6d8;       /* secondary text */
+    --amber: #ffb561;      /* the glow, and the one action colour */
+    --rose: #ff5d9e;
+    --cyan: #6fe3ff;
+    --line: rgba(244, 242, 255, .16);
+    --blur: 14px;
+    --tint: 12%;
+    --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
+  html { -webkit-text-size-adjust: 100%; background: var(--night); }
   body {
     margin: 0; color: var(--ink);
-    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  }
+  a { color: var(--amber); text-underline-offset: .18em; }
+  a:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; border-radius: 4px; }
+  .wrap { max-width: 62rem; margin: 0 auto; padding: 0 1.5rem; }
+
+  /* The hero is a desktop wallpaper with the app's window floating on it. */
+  .desk {
+    position: relative; overflow: hidden; isolation: isolate;
     background:
-      radial-gradient(60rem 40rem at 10% -10%, var(--bg1), transparent 70%),
-      radial-gradient(50rem 40rem at 100% 10%, var(--bg2), transparent 70%),
-      radial-gradient(60rem 50rem at 50% 110%, var(--bg3), transparent 70%),
-      Canvas;
-    background-attachment: fixed;
+      radial-gradient(34rem 26rem at 78% 30%, var(--rose), transparent 62%),
+      radial-gradient(30rem 24rem at 96% 82%, var(--amber), transparent 60%),
+      radial-gradient(36rem 28rem at 52% 104%, var(--cyan), transparent 58%),
+      radial-gradient(40rem 30rem at 8% -6%, #4a3fd1, transparent 64%),
+      var(--night);
   }
-  main { max-width: 46rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
-  header { padding: 4.5rem 0 2.5rem; text-align: center; }
-  h1 { font-size: clamp(2.6rem, 9vw, 4.2rem); line-height: 1.05; letter-spacing: -.035em; margin: 0 0 .9rem; font-weight: 700; }
-  h1 span { font-weight: 300; }
-  .lede { font-size: 1.2rem; color: var(--soft); max-width: 32rem; margin: 0 auto 2rem; text-wrap: balance; }
+  .hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 3rem; align-items: center; padding-block: 5.5rem 5rem; }
+  h1 {
+    font-family: var(--display); font-weight: 800; font-size: clamp(3.2rem, 9vw, 6rem);
+    line-height: .92; letter-spacing: -.045em; margin: 0 0 1.4rem;
+  }
+  .lede { font-size: 1.3rem; line-height: 1.4; max-width: 24rem; margin: 0 0 2rem; text-wrap: balance; }
   .button {
-    display: inline-block; background: var(--accent); color: var(--accent-ink); text-decoration: none;
-    font-weight: 600; padding: .85rem 1.6rem; border-radius: 999px; font-size: 1.05rem;
+    display: inline-block; background: var(--amber); color: #23120a; text-decoration: none;
+    font-weight: 700; font-size: 1.05rem; padding: .9rem 1.5rem; border-radius: 12px;
+    box-shadow: 0 10px 40px -8px var(--amber);
   }
-  .button:hover { filter: brightness(1.08); }
-  .button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
-  .meta { font-size: .9rem; color: var(--soft); margin-top: .9rem; }
+  .button:hover { background: #ffc682; }
+  .button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+  .needs { font-size: .93rem; margin: 1.1rem 0 0; color: var(--ink); opacity: .85; }
+
+  /* The window: real glass, driven by the two sliders under it. */
   .window {
-    margin: 3rem auto 0; max-width: 26rem; text-align: left; border-radius: 16px; overflow: hidden;
-    background: var(--card); border: 1px solid var(--line);
-    -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
-    box-shadow: 0 30px 60px -30px rgba(0,0,0,.35);
+    border-radius: 14px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .28);
+    background: color-mix(in srgb, #14122e var(--tint), transparent);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3); backdrop-filter: blur(var(--blur)) saturate(1.3);
+    box-shadow: 0 40px 80px -30px rgba(5, 4, 25, .7);
+    text-shadow: 0 0 2px rgba(0, 0, 0, .55), 0 1px 4px rgba(0, 0, 0, .45);
   }
   .bar { display: flex; gap: .45rem; padding: .8rem .9rem; }
-  .bar i { width: .75rem; height: .75rem; border-radius: 50%; background: var(--line); }
-  .chat { padding: .4rem 1.1rem 1.2rem; font-size: .95rem; }
-  .chat p { margin: .7rem 0; }
-  .chat .me { text-align: right; color: var(--soft); }
-  .ask { border-top: 1px solid var(--line); padding: .75rem 1.1rem; color: var(--soft); font-size: .95rem; }
-  h2 { font-size: 1.6rem; letter-spacing: -.02em; margin: 3.5rem 0 1rem; }
-  section > p { color: var(--soft); }
-  ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; }
-  ol.steps li {
-    counter-increment: s; position: relative; padding: 1rem 1.1rem 1rem 3.6rem; margin: .7rem 0;
-    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+  .bar i { width: .72rem; height: .72rem; border-radius: 50%; background: rgba(255, 255, 255, .45); }
+  .chat { padding: 1.2rem 1.2rem 2.6rem; font-size: 1rem; }
+  .chat p { margin: 0 0 1rem; max-width: 19rem; }
+  .chat .me { margin-left: auto; text-align: right; }
+  .ask { display: flex; justify-content: space-between; padding: .7rem 1.2rem; background: rgba(20, 18, 46, .22); opacity: .9; font-size: .95rem; }
+  .dials { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; margin-top: 1.1rem; font-size: .9rem; }
+  .dials label { display: block; }
+  .dials input { display: block; width: 100%; margin-top: .3rem; accent-color: var(--amber); }
+
+  /* Below the desk: plain and short. */
+  .rest { padding-block: 4rem 3rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3.5rem; }
+  h2 { font-family: var(--display); font-weight: 700; font-size: 1.9rem; letter-spacing: -.03em; line-height: 1.1; margin: 0 0 1.3rem; }
+  ol, dl { margin: 0; padding: 0; }
+  ol { list-style: none; counter-reset: step; }
+  ol li { counter-increment: step; display: grid; grid-template-columns: 2.4rem 1fr; padding: .9rem 0; border-top: 1px solid var(--line); }
+  ol li::before { content: counter(step); font-family: var(--display); font-weight: 800; font-size: 1.5rem; line-height: 1.1; color: var(--amber); }
+  ol b, dt { font-weight: 650; }
+  ol span, dd, details { color: var(--soft); }
+  dt { padding-top: .9rem; border-top: 1px solid var(--line); }
+  dd { margin: .1rem 0 .9rem; }
+  details { margin-top: .5rem; font-size: .93rem; }
+  summary { cursor: pointer; color: var(--amber); width: fit-content; }
+  pre { margin: .6rem 0 0; padding: .7rem .9rem; border-radius: 8px; background: rgba(255, 255, 255, .08); overflow-x: auto; color: var(--ink); }
+  code { font: .85rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  footer { border-top: 1px solid var(--line); padding-block: 1.6rem 3rem; color: var(--soft); font-size: .88rem; }
+  footer p { margin: 0 0 .6rem; max-width: 46rem; }
+
+  @media (max-width: 760px) {
+    .hero { grid-template-columns: 1fr; gap: 2.5rem; padding-block: 3.5rem 3rem; }
+    .rest { grid-template-columns: 1fr; gap: 3rem; padding-block: 3rem 2rem; }
   }
-  ol.steps li::before {
-    content: counter(s); position: absolute; left: 1.1rem; top: 1rem; width: 1.7rem; height: 1.7rem;
-    border-radius: 50%; border: 1.5px solid var(--accent); color: var(--accent);
-    font-weight: 700; font-size: .9rem; display: grid; place-items: center;
-  }
-  ol.steps strong { display: block; }
-  ol.steps span { color: var(--soft); }
-  pre { background: var(--code); border-radius: 10px; padding: .8rem 1rem; overflow-x: auto; margin: .7rem 0 0; }
-  code { font: .88rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-  p code, li code { background: var(--code); padding: .1rem .35rem; border-radius: 5px; }
-  ul.features { list-style: none; padding: 0; margin: 0; display: grid; gap: .7rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
-  ul.features li { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1rem 1.1rem; }
-  ul.features strong { display: block; margin-bottom: .15rem; }
-  ul.features span { color: var(--soft); font-size: .95rem; }
-  a { color: var(--accent); }
-  footer { margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9rem; }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <h1>Glass<span>glow</span></h1>
-    <p class="lede">ChatGPT in a see-through glass window on your Mac. Your own account, no API key, no extra subscription.</p>
-    <a class="button" href="https://github.com/zeeshanalico/glassglow/releases/latest/download/Glassglow.zip">Download for Mac</a>
-    <p class="meta">Free · Apple silicon · macOS 26 or later · <a href="https://github.com/zeeshanalico/glassglow/releases">All versions</a></p>
-    <div class="window" aria-hidden="true">
-      <div class="bar"><i></i><i></i><i></i></div>
-      <div class="chat">
-        <p class="me">What can you do from up here?</p>
-        <p>Float over whatever you are working on, stay out of the way, and answer when you ask.</p>
+  <div class="desk">
+    <div class="wrap hero">
+      <div>
+        <h1>Glassglow</h1>
+        <p class="lede">ChatGPT and Google in a see-through window that floats over your work.</p>
+        <a class="button" href="https://github.com/zeeshanalico/glassglow/releases/latest/download/Glassglow.zip">Download for Mac</a>
+        <p class="needs">Free. Needs Apple silicon and macOS 26. <a href="https://github.com/zeeshanalico/glassglow/releases" style="color:inherit">All versions</a></p>
       </div>
-      <div class="ask">Ask Glassglow</div>
+      <div>
+        <div class="window" aria-hidden="true">
+          <div class="bar"><i></i><i></i><i></i></div>
+          <div class="chat">
+            <p class="me">What can you do from up here?</p>
+            <p>Sit over whatever you are working on, stay out of the way, and answer when you ask.</p>
+          </div>
+          <div class="ask"><span>Ask Glassglow</span><span>●</span></div>
+        </div>
+        <div class="dials">
+          <label>Blur <input id="blur" type="range" min="0" max="30" value="14"></label>
+          <label>Background <input id="tint" type="range" min="0" max="70" value="12"></label>
+        </div>
+      </div>
     </div>
-  </header>
+  </div>
 
-  <section>
-    <h2>Install</h2>
-    <ol class="steps">
-      <li><strong>Download</strong><span>Get <a href="https://github.com/zeeshanalico/glassglow/releases/latest/download/Glassglow.zip">Glassglow.zip</a> and double-click it to unzip.</span></li>
-      <li><strong>Move it to Applications</strong><span>Drag <b>Glassglow</b> into your Applications folder.</span></li>
-      <li><strong>Open it the first time</strong><span>The app is not notarised by Apple, so macOS blocks a plain double-click. Right-click Glassglow, choose <b>Open</b>, then <b>Open</b> again. If macOS still refuses, run this once in Terminal:</span>
-        <pre><code>xattr -dr com.apple.quarantine "/Applications/Glassglow.app"</code></pre></li>
-      <li><strong>Sign in</strong><span>Sign in to ChatGPT inside the window, as you would in a browser. Glassglow never sees your password.</span></li>
-      <li><strong>Allow recording, only if you use Listen</strong><span>The first time you record your Mac's sound, macOS asks for permission. Click <b>Allow</b>.</span></li>
-    </ol>
-  </section>
+  <div class="wrap rest">
+    <section>
+      <h2>Install</h2>
+      <ol>
+        <li><div><b>Download and unzip.</b> <span>Double-click Glassglow.zip.</span></div></li>
+        <li><div><b>Drag Glassglow to Applications.</b></div></li>
+        <li><div><b>Right-click it and choose Open.</b> <span>Only needed the first time, because the app is not notarised by Apple.</span>
+          <details><summary>macOS still refuses?</summary>Run this once in Terminal:
+            <pre><code>xattr -dr com.apple.quarantine "/Applications/Glassglow.app"</code></pre></details></div></li>
+        <li><div><b>Sign in inside the window.</b> <span>Your own ChatGPT or Google account. No API key, no extra subscription.</span></div></li>
+      </ol>
+    </section>
 
-  <section>
-    <h2>What it does</h2>
-    <ul class="features">
-      <li><strong>Glass window</strong><span>Clear or blurred, with sliders for background opacity and blur.</span></li>
-      <li><strong>Zen mode</strong><span>Only the conversation and a one-line input strip, edge to edge.</span></li>
-      <li><strong>ChatGPT or Google</strong><span>Switch between ChatGPT and Google's AI Mode with one button; both get the same glass and zen layout.</span></li>
-      <li><strong>Small on purpose</strong><span>Works in a tiny window, with text at 75% size and a light or dark text switch.</span></li>
-      <li><strong>Listen</strong><span>Records the sound your Mac is playing, transcribes it on your Mac and types it into the chat as it goes.</span></li>
-      <li><strong>Always a keystroke away</strong><span>Control+Option+Space shows or hides the window from any app. Turn on Open at Login in the Glassglow menu to keep it ready.</span></li>
-    </ul>
-  </section>
+    <section>
+      <h2>What you get</h2>
+      <dl>
+        <dt>Glass you can tune</dt><dd>Sliders for blur and background, like the two above.</dd>
+        <dt>Zen mode</dt><dd>Only the conversation and a one-line input strip.</dd>
+        <dt>ChatGPT or Google</dt><dd>One button switches between them.</dd>
+        <dt>Listen</dt><dd>Records what your Mac is playing and types it into the chat.</dd>
+        <dt>One keystroke away</dt><dd>Control+Option+Space shows or hides it from any app.</dd>
+      </dl>
+    </section>
+  </div>
 
-  <section>
-    <h2>Build it yourself</h2>
-    <p>You need the Xcode command line tools (<code>xcode-select --install</code>).</p>
-    <pre><code>git clone https://github.com/zeeshanalico/glassglow.git
-cd glassglow &amp;&amp; ./build.sh
-cp -R "Glassglow.app" /Applications/</code></pre>
-    <p>More detail, shortcuts and troubleshooting are in the <a href="https://github.com/zeeshanalico/glassglow#readme">README</a>.</p>
-  </section>
-
-  <footer>
-    Glassglow is an independent project. It is not affiliated with, endorsed by or sponsored by OpenAI or Google. ChatGPT is a trademark of OpenAI; Google is a trademark of Google LLC. The app only displays chatgpt.com and google.com in a web view; your chats stay between you and those services.
+  <footer class="wrap">
+    <p><a href="https://github.com/zeeshanalico/glassglow#readme">Shortcuts, troubleshooting and building from source</a> are in the README.</p>
+    <p>Glassglow is an independent project, not affiliated with, endorsed by or sponsored by OpenAI or Google. ChatGPT is a trademark of OpenAI; Google is a trademark of Google LLC. The app only displays chatgpt.com and google.com in a web view; your chats stay between you and those services.</p>
   </footer>
 </main>
+<script>
+  // The two sliders drive the demo window, the way the app's own sliders do.
+  const root = document.documentElement.style;
+  document.getElementById('blur').addEventListener('input', (e) => root.setProperty('--blur', e.target.value + 'px'));
+  document.getElementById('tint').addEventListener('input', (e) => root.setProperty('--tint', e.target.value + '%'));
+</script>
 </body>
 </html>
