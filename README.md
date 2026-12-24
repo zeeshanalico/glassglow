@@ -7,8 +7,9 @@ extra subscription.
 **[Download and install guide](https://zeeshanalico.github.io/glassglow/)**
 
 Glassglow is an independent project. It is not affiliated with, endorsed by or
-sponsored by OpenAI; ChatGPT is a trademark of OpenAI. The app only displays
-chatgpt.com, and you sign in there yourself.
+sponsored by OpenAI or Google; ChatGPT is a trademark of OpenAI and Google is a
+trademark of Google LLC. The app only displays chatgpt.com and google.com, and
+you sign in there yourself.
 
 - Clear or blurred window, with adjustable background opacity and blur
 - Zen mode: only the conversation and the input box, filling the whole window
@@ -16,6 +17,7 @@ chatgpt.com, and you sign in there yourself.
 - Listen: records the sound your Mac is playing, transcribes it on the Mac and
   puts the text in the chat input
 - Control+Option+Space shows or hides the window from any app
+- ChatGPT or Google's AI Mode in the same window: switch with the arrows button in the title bar or Cmd+Shift+G
 - Open at Login (in the Glassglow menu), so the shortcut is always ready
 
 ## Requirements
@@ -174,8 +176,8 @@ the address of the open chat but none of its text.
 
 ## Notes
 
-- This is an unofficial wrapper around the chatgpt.com website and is not
-  affiliated with OpenAI.
+- This is an unofficial wrapper around the chatgpt.com and google.com websites
+  and is not affiliated with OpenAI or Google.
 - The adjustable blur uses a private macOS window call, so it could stop
   working in a future macOS version; the Frosted and Liquid Glass styles do not
   depend on it.
