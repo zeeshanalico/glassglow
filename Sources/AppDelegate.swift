@@ -40,6 +40,28 @@ final class TitleButton: NSButton {
     override func mouseEntered(with event: NSEvent) { NSCursor.pointingHand.set() }
     override func mouseMoved(with event: NSEvent) { NSCursor.pointingHand.set() }
     override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+
+    // In a narrow window the icons fill the whole top bar, leaving nowhere to
+    // take hold of it. So a press that moves drags the window, and only a
+    // press released in place counts as a click.
+    override func mouseDown(with event: NSEvent) {
+        guard let window = window, isEnabled else { return }
+        let start = event.locationInWindow
+        isHighlighted = true
+        defer { isHighlighted = false }
+        while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            if next.type == .leftMouseUp {
+                if bounds.contains(convert(next.locationInWindow, from: nil)) { sendAction(action, to: target) }
+                return
+            }
+            let moved = hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y)
+            if moved > 3 {
+                isHighlighted = false
+                window.performDrag(with: event)
+                return
+            }
+        }
+    }
 }
 
 /// The status text. It shows and hides its pill by itself, and keeps to
@@ -254,6 +276,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             strip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             strip.bottomAnchor.constraint(equalTo: guide.topAnchor),
         ])
+        // The band is a handle whatever lies in or under it (the page in zen,
+        // the icon row's gaps): a press there that is not on a control moves
+        // the window. Caught before any view sees it, so nothing can swallow it.
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self = self, let window = self.window, event.window === window,
+                  let frame = window.contentView?.superview else { return event }
+            let point = event.locationInWindow
+            guard point.y >= window.contentLayoutRect.maxY, !window.styleMask.contains(.fullScreen) else { return event }
+            // Near the edges the press is a resize, and on a button it is a click.
+            let edge: CGFloat = 5
+            guard point.x > edge, point.x < frame.bounds.width - edge, point.y < frame.bounds.height - edge else { return event }
+            var hit = frame.hitTest(point)
+            while let view = hit {
+                if view is NSControl { return event }
+                hit = view.superview
+            }
+            if event.clickCount == 2 {
+                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                case "Minimize": window.performMiniaturize(nil)
+                case "None": break
+                default: window.performZoom(nil)
+                }
+            } else {
+                window.performDrag(with: event)
+            }
+            return nil
+        }
         topNormal = webView.topAnchor.constraint(equalTo: guide.topAnchor)
         topZen = webView.topAnchor.constraint(equalTo: root.topAnchor)
         applyZenLayout()

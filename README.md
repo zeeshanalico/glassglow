@@ -19,6 +19,8 @@ you sign in there yourself.
 - Control+Option+Space shows or hides the window from any app
 - ChatGPT or Google's AI Mode in the same window: switch with the arrows button in the title bar or Cmd+Shift+G
 - Open at Login (in the Glassglow menu), so the shortcut is always ready
+- Hide from Screen Sharing (Window menu): the window is left out of screenshots,
+  recordings and screen sharing while you still see it
 
 ## Requirements
 
@@ -74,10 +76,11 @@ prompt, the record button stays on "Starting…".
 
 ## Using it
 
-The five buttons at the top right of the window:
+The six buttons at the top right of the window:
 
 | Button | What it does | Shortcut |
 | --- | --- | --- |
+| Arrows | Switches between ChatGPT and Google's AI Mode | Cmd+Shift+G |
 | Sidebar | Shows or hides ChatGPT's sidebar | Cmd+Shift+S |
 | Half circle | Background opacity and blur sliders | – |
 | Aa | Text colour: ChatGPT's own, white, black, or white with a dark outline (each click moves to the next) | – |
@@ -86,6 +89,40 @@ The five buttons at the top right of the window:
 
 **Speak a prompt from anywhere: Ctrl+Option+D.** The first press brings Glassglow forward and starts the page's own dictation (the microphone in the input box). Press it again to finish and send what you said. It is also in the Listen menu as *Dictate, Then Send*.
 
+**Moving the window.** Drag it by the top bar, in zen mode too. In a narrow
+window the buttons fill the bar, so they are handles as well: press a button and
+move to drag the window; press and release in place to click it.
+
+**Hide from Screen Sharing: Shift+Cmd+H** (Window menu). With it on, macOS leaves
+Glassglow's windows out of screenshots, screen recordings and screen sharing;
+viewers see whatever is behind it. It is off until you turn it on and stays on
+across restarts. Checked on macOS 26 with the system screenshot tool and
+ScreenCaptureKit; try it once in your own meeting app before relying on it. The
+Dock icon and the app's name in the menu bar still show in a full-screen share.
+
+### All shortcuts
+
+| From any app | |
+| --- | --- |
+| Show or hide Glassglow | Control+Option+Space |
+| Start or stop recording the Mac's sound | Control+Option+R |
+| Dictate, press again to send | Control+Option+D |
+
+| Inside the window | |
+| --- | --- |
+| Zen mode | Control+Cmd+Z |
+| Show or hide the sidebar | Shift+Cmd+S |
+| Switch between ChatGPT and Google | Shift+Cmd+G |
+| Hide from Screen Sharing | Shift+Cmd+H |
+| New chat | Cmd+N |
+| Reload | Cmd+R |
+| Back, forward | Cmd+[ , Cmd+] |
+| Larger, smaller, normal text | Cmd+plus, Cmd+minus, Cmd+0 |
+| Discard the recording | Control+Option+Delete |
+
+If another app already uses one of the three global shortcuts, Glassglow says
+so at launch.
+
 Everything is also in the menu bar:
 
 - **View** – Background Opacity, Blur, Glass Style, sidebar, Text Colour, Zen Mode, New Chat
@@ -93,7 +130,8 @@ Everything is also in the menu bar:
 - **Listen** – Start Recording, Discard Recording, and three switches:
   - *Record Automatically When Sound Plays*
   - *Stop When I Speak*
-  - *Send to ChatGPT Automatically*
+  - *Send Automatically*
+- **Window** – Show or Hide Glassglow, Hide from Screen Sharing
 
 While recording, the words are typed into the input box as they are heard and
 corrected as the transcriber settles on them. Anything already in the box stays
@@ -129,7 +167,8 @@ can be reached.
 ## Tests
 
 The page styling is covered by Playwright tests that run the app's real page
-script in WebKit against stand-in ChatGPT pages (they never contact chatgpt.com).
+script in WebKit against stand-in ChatGPT and Google pages (they never contact
+chatgpt.com or google.com).
 
 ```bash
 cd tests && npm install && npm run setup
@@ -140,8 +179,11 @@ cd tests && npm test
 ```
 
 They check the clear backgrounds, message bubbles, input box, opacity slider,
-zen mode, text colour and the sidebar toggle in signed-in, signed-out and wide layouts. The
-native parts (title-bar buttons, blur, recording) are not covered by them.
+zen mode, text colour and the sidebar toggle in signed-in, signed-out and wide layouts,
+Google's AI Mode, the dictate shortcut, and a set of `regressions:` groups with one
+test per bug that was fixed, so a failure names what came back. The native parts
+(title-bar buttons, blur, recording, dragging, hiding from screen sharing) are not
+covered by them.
 
 Run them with the display awake and unlocked: the mouse tests stall while the
 screen is asleep.
