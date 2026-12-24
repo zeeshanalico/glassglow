@@ -3,16 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Glassglow: ChatGPT and Google in a glass window for Mac</title>
-<meta name="description" content="Glassglow is a small free Mac app that shows ChatGPT or Google's AI Mode in a see-through glass window. Download and install guide.">
+<title>Glassglow: transparent glass ChatGPT app for Mac (free download)</title>
+<meta name="description" content="Glassglow is a free, open-source Mac app that shows ChatGPT or Google AI Mode in a transparent, blurred glass window that floats over your work. Download and install in a minute.">
+<link rel="canonical" href="https://zeeshanalico.github.io/glassglow/">
+<meta name="robots" content="index, follow">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<meta property="og:title" content="Glassglow">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zeeshanalico.github.io/glassglow/">
+<meta name="twitter:card" content="summary">
+<meta property="og:title" content="Glassglow: transparent glass ChatGPT app for Mac">
 <meta property="og:description" content="ChatGPT and Google in a see-through window that floats over your work.">
 <meta property="og:image" content="https://zeeshanalico.github.io/glassglow/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,300..800&display=swap" rel="stylesheet">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Glassglow","operatingSystem":"macOS 26","applicationCategory":"UtilitiesApplication","description":"A free, open-source Mac app that shows ChatGPT or Google AI Mode in a transparent, blurred glass window that floats over your work.","url":"https://zeeshanalico.github.io/glassglow/","downloadUrl":"https://github.com/zeeshanalico/glassglow/releases/latest/download/Glassglow.zip","softwareVersion":"2.2.0","image":"https://zeeshanalico.github.io/glassglow/icon.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/zeeshanalico/glassglow"}
+</script>
 <style>
   :root {
     --night: #0d0f2b;      /* the desktop behind everything */
@@ -156,6 +164,7 @@
   </div>
 
   <footer class="wrap">
+    <p id="visits" hidden>This page has been visited <b id="count"></b> times.</p>
     <p><a href="https://github.com/zeeshanalico/glassglow#readme">Shortcuts, troubleshooting and building from source</a> are in the README.</p>
     <p>Glassglow is an independent project, not affiliated with, endorsed by or sponsored by OpenAI or Google. ChatGPT is a trademark of OpenAI; Google is a trademark of Google LLC. The app only displays chatgpt.com and google.com in a web view; your chats stay between you and those services.</p>
   </footer>
@@ -165,6 +174,20 @@
   const root = document.documentElement.style;
   document.getElementById('blur').addEventListener('input', (e) => root.setProperty('--blur', e.target.value + 'px'));
   document.getElementById('tint').addEventListener('input', (e) => root.setProperty('--tint', e.target.value + '%'));
+
+  // Visitor counter: a free counting service (abacus.jasoncameron.dev) keeps one
+  // number for this page. Each browser session adds one; reloads only read it.
+  (async () => {
+    try {
+      const seen = sessionStorage.getItem('glassglow-counted');
+      const r = await fetch('https://abacus.jasoncameron.dev/' + (seen ? 'get' : 'hit') + '/glassglow/site');
+      const n = (await r.json()).value;
+      if (!seen) sessionStorage.setItem('glassglow-counted', '1');
+      if (typeof n !== 'number') return;
+      document.getElementById('count').textContent = n.toLocaleString('en');
+      document.getElementById('visits').hidden = false;
+    } catch (e) { /* no counter, no line */ }
+  })();
 </script>
 </body>
 </html>
