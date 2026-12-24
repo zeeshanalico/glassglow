@@ -297,7 +297,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
 
         window.center()
-        window.setFrameAutosaveName("GlassChatMainWindow")
+        if ProcessInfo.processInfo.environment["GLASS_DEBUG_CORNER"] != nil {
+            // A test copy: keep it out of the way and leave the saved frame alone.
+            window.setFrame(NSRect(x: 30, y: 120, width: 330, height: 400), display: false)
+        } else {
+            window.setFrameAutosaveName("GlassChatMainWindow")
+        }
         // The window is rebuilt on every launch, so macOS has nothing to restore
         // (and should not ask about reopening windows after a crash).
         window.isRestorable = false
@@ -495,6 +500,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             }
             return event
         }
+        guard debugLog else { return }
+        var last = ""
+        Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self = self, let window = self.window else { return }
+            let point = window.mouseLocationOutsideOfEventStream
+            guard let content = window.contentView, content.frame.contains(point) else { return }
+            let hit = content.hitTest(point)
+            func name(_ c: NSCursor?) -> String {
+                guard let c = c else { return "nil" }
+                return c === NSCursor.pointingHand ? "hand" : c === NSCursor.arrow ? "arrow" : c === NSCursor.iBeam ? "ibeam" : "other"
+            }
+            let over = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+            let line = "now=\(name(NSCursor.current)) system=\(name(NSCursor.currentSystem)) wanted=\(name(self.wantedCursor)) key=\(window.isKeyWindow) active=\(NSApp.isActive) hit=\(hit.map { String(describing: type(of: $0)) } ?? "nil") topWindowIsOurs=\(over == window.windowNumber)"
+            if line != last { last = line; dlog("cursor state:", line) }
+        }
+    }
+
+    @objc func copyDiagnostics() {
+        webView.evaluateJavaScript("window.__glass ? window.__glass.stats() : 'no glass script'") { result, error in
+            let page = (result as? String) ?? String(describing: error ?? "nil" as Any)
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let text = "Glass Chat \(version) zen=\(self.zen) fullZen=\(self.fullZen) sidebarOpen=\(self.sidebarOpen) headerKept=\(self.headerKept) style=\(self.glassStyle)\n\(page)"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            self.statusLabel.stringValue = "Diagnostics copied; paste them to whoever is helping"
+        }
     }
 
     // MARK: Panels
@@ -626,6 +657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         view.addItem(.separator())
         view.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n")
         view.addItem(withTitle: "Reload", action: #selector(reloadPage), keyEquivalent: "r")
+        view.addItem(withTitle: "Copy Diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "")
         view.addItem(withTitle: "Back", action: #selector(goBack), keyEquivalent: "[")
         view.addItem(withTitle: "Forward", action: #selector(goForward), keyEquivalent: "]")
         view.addItem(.separator())

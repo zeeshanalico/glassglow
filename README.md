@@ -137,6 +137,11 @@ screen is asleep.
 
 ## Troubleshooting
 
+If something looks wrong (zen mode not applying, a missing cursor), choose
+**View → Copy Diagnostics** while it is happening and paste the result into a
+bug report. It copies the app version and the page's layout state; it contains
+the address of the open chat but none of its text.
+
 - **A part of the page turned solid or dark.** ChatGPT changes its page often.
   Press Cmd+R to reload; if it stays, the page script in `Sources/Glass.swift`
   needs adjusting.

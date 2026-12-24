@@ -410,6 +410,20 @@ let glassScript = #"""
   // Zen keeps the conversation as large as possible: the row of icons under
   // each reply is hidden, and the input box becomes a single line sitting on
   // the bottom edge of the window.
+  // The input box on screen. The page can keep more than one form around (an
+  // old one fading out, an edit box), so take the visible one, largest first.
+  function composerForm() {
+    let best = null, area = 0;
+    for (const f of document.querySelectorAll('form')) {
+      if (!f.querySelector('textarea, [contenteditable]')) continue;
+      const r = f.getBoundingClientRect();
+      const cs = getComputedStyle(f);
+      if (r.width < 40 || r.height < 10 || cs.visibility === 'hidden' || cs.display === 'none') continue;
+      const size = r.width * r.height + (f.closest('#thread-bottom-container') ? 1e7 : 0);
+      if (size > area) { best = f; area = size; }
+    }
+    return best;
+  }
   let afterChecked = new WeakSet();
   const ZEN_ROW = ['grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'align-items', 'padding-bottom', 'padding-top'];
   const ZEN_CELL = ['grid-row', 'grid-column', 'grid-area', 'min-height', 'order'];
@@ -441,18 +455,26 @@ let glassScript = #"""
   function compact() {
     // Outside zen there is nothing to arrange, only (once) something to undo.
     if (!G.zen && !document.querySelector('[data-glass-row],[data-glass-strip],[data-glass-flat],[data-glass-zenhide]')) return;
-    for (const b of document.querySelectorAll(
-        'main button[aria-label="Copy"], main button[aria-label="Good response"], main button[aria-label="Read aloud"], ' +
-        'main button[aria-label="Edit message"], main [data-testid="copy-turn-action-button"]')) {
-      if (b.closest('[data-glass-actions]') || b.closest('pre') || b.closest(COMPOSER)) continue;
-      let e = b;
-      for (let p = e.parentElement; p && p.offsetHeight <= 60 &&
-           !p.matches('article, main, [data-message-author-role]') && !p.querySelector('[data-message-author-role], pre');
-           p = e.parentElement) e = p;
-      if (e !== b) e.setAttribute('data-glass-actions', '');
-    }
-    const form = document.querySelector('form:has(textarea), form:has([contenteditable])');
+    // The icon rows and the input box are separate jobs: a surprise in one
+    // must not stop the other.
+    try {
+      for (const b of document.querySelectorAll(
+          'main button[aria-label="Copy"], main button[aria-label="Good response"], main button[aria-label="Read aloud"], ' +
+          'main button[aria-label="Edit message"], main [data-testid="copy-turn-action-button"]')) {
+        if (b.closest('[data-glass-actions]') || b.closest('pre') || b.closest(COMPOSER)) continue;
+        let e = b;
+        for (let p = e.parentElement; p && p.offsetHeight <= 60 &&
+             !p.matches('article, main, [data-message-author-role]') && !p.querySelector('[data-message-author-role], pre');
+             p = e.parentElement) e = p;
+        if (e !== b) e.setAttribute('data-glass-actions', '');
+      }
+    } catch (e) { G.lastError = 'actions: ' + e; }
+    const form = composerForm();
     if (!form) { if (!G.zen) undoZen(); return; }
+    // A form that was arranged earlier but is no longer the one on screen.
+    for (const old of document.querySelectorAll('[data-glass-strip]')) {
+      if (old !== form) { undoZen(); break; }
+    }
     // The input box is a grid: text on the first row, buttons on the second.
     let grid = form.querySelector('[data-glass-row]');
     if (!grid) {
@@ -638,6 +660,7 @@ let glassScript = #"""
     const sendCursor = (name) => {
       if (name === lastCursor) return;
       lastCursor = name;
+      G.cursorSeen = name;
       try { webkit.messageHandlers.glass.postMessage({ cursor: name }); } catch (e) {}
     };
     const readCursor = () => {
@@ -694,6 +717,12 @@ let glassScript = #"""
     alpha: G.alpha, zen: G.zen, error: G.lastError || null, hidden: document.hidden,
     url: location.href, sidebarOpen: sidebarOpen(), topInset: G.topInset,
     oneRow: !!document.querySelector('[data-glass-row]'), actionsHidden: document.querySelectorAll('[data-glass-actions]').length,
+    forms: [...document.querySelectorAll('form')].map((f) => {
+      const r = f.getBoundingClientRect();
+      return (f.querySelector('textarea, [contenteditable]') ? 'input ' : 'other ') + Math.round(r.width) + 'x' + Math.round(r.height) +
+        (f.hasAttribute('data-glass-strip') ? ' strip' : '');
+    }),
+    composer: !!composerForm(), cursor: G.cursorSeen || null, size: innerWidth + 'x' + innerHeight,
   });
 
   if (document.documentElement) start();
