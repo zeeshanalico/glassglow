@@ -539,3 +539,53 @@ test.describe('Google AI Mode', () => {
     expect(await page.evaluate(() => getComputedStyle(document.getElementById('said')).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
   });
 });
+
+test.describe('dictate, then send, on one shortcut', () => {
+  // A stand-in for the page's dictation: pressing Dictate swaps in the buttons
+  // the real page shows while it listens.
+  const fakeDictation = (page, { oneStep }) => page.evaluate((oneStep) => {
+    window.__events = [];
+    const trail = document.querySelector('form .trail');
+    const box = document.querySelector('form textarea');
+    const button = (label, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = 'x'; b.setAttribute('aria-label', label);
+      b.addEventListener('click', onClick);
+      trail.appendChild(b);
+      return b;
+    };
+    document.querySelector('form .send').addEventListener('click', () => window.__events.push('send:' + box.value));
+    document.querySelector('form .mic').addEventListener('click', (e) => {
+      window.__events.push('dictate');
+      e.currentTarget.remove();
+      button('Cancel dictation', () => {});
+      if (oneStep) button('Send dictated message', () => window.__events.push('send-dictated'));
+      // Like the real page: the words only arrive a moment after stopping.
+      else button('Stop dictation', (ev) => { ev.currentTarget.remove(); setTimeout(() => { box.value = 'spoken words'; }, 400); });
+    });
+  }, oneStep);
+
+  test('first press starts dictation, second finishes and sends in one step', async ({ page }) => {
+    await open(page, { zen: true });
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    await fakeDictation(page, { oneStep: true });
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('started');
+    expect(await page.evaluate(() => document.activeElement.tagName)).toBe('TEXTAREA');
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('sent');
+    expect(await page.evaluate(() => window.__events)).toEqual(['dictate', 'send-dictated']);
+  });
+
+  test('where the page only offers Stop, it waits for the words and then presses send', async ({ page }) => {
+    await open(page, { zen: true });
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    await fakeDictation(page, { oneStep: false });
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('started');
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('sent');
+    expect(await page.evaluate(() => window.__events)).toEqual(['dictate', 'send:spoken words']);
+  });
+
+  test('a page with no dictate button says so and presses nothing', async ({ page }) => {
+    await open(page, { fixture: 'noInput', zen: true });
+    expect(await page.evaluate(() => window.__glass.dictate())).toBe('no-mic');
+  });
+});

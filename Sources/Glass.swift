@@ -976,6 +976,68 @@ let glassScript = #"""
     }
     return G.hideSidebar;
   };
+  // Dictate, then send, on one shortcut. The first call presses the page's own
+  // dictate (microphone) button; the next one finishes the dictation and sends
+  // what was said. Returns what happened, for the app's status line.
+  let dictating = false, micLabel = '';
+  const DICTATE = {
+    start: /^dictate|microphone/i,
+    stop: /stop dictation|stop listening|stop recording/i,
+    finishAndSend: /send dictated message|finish dictation and submit/i,
+  };
+  const SEND = '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="Send"]';
+  const usable = (b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+  function labelled(re) {
+    return [...document.querySelectorAll('button, [role="button"]')].find(
+      (b) => re.test(b.getAttribute('aria-label') || '') && b.offsetWidth > 0 && usable(b));
+  }
+  function inputBox() {
+    return document.querySelector('#prompt-textarea, form [contenteditable="true"]') ||
+      [...document.querySelectorAll('textarea')].find((t) => t.offsetWidth > 0) || null;
+  }
+  function inputText() {
+    const el = inputBox();
+    return el ? (el.isContentEditable ? el.innerText : el.value).trim() : '';
+  }
+  // Presses send once there is text and the page allows it. (Zen hides the
+  // send button; it still works.) The nearest send button to the input wins.
+  async function sendWhenReady(limit) {
+    for (const t0 = performance.now(); performance.now() - t0 < limit;) {
+      if (inputText()) {
+        const el = inputBox();
+        let b = null;
+        for (let p = el; p && !b; p = p.parentElement) b = [...p.querySelectorAll(SEND)].find(usable) || null;
+        if (b) { b.click(); return true; }
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  }
+  G.dictate = async () => {
+    const outcome = async (limit) => (await sendWhenReady(limit)) ? 'sent' : inputText() ? 'typed' : 'empty';
+    // ChatGPT offers one button that finishes the dictation and sends it.
+    const both = labelled(DICTATE.finishAndSend);
+    if (both) { both.click(); dictating = false; return 'sent'; }
+    const stop = labelled(DICTATE.stop);
+    if (stop) { stop.click(); dictating = false; return outcome(20000); }
+    if (dictating) {
+      dictating = false;
+      // A microphone button that changed since it was pressed is still listening.
+      const mic = labelled(DICTATE.start) || labelled(/listening|stop/i);
+      const on = mic && ((mic.getAttribute('aria-label') || '') !== micLabel || mic.getAttribute('aria-pressed') === 'true');
+      if (on) mic.click();
+      if (on || inputText()) return outcome(on ? 8000 : 2000);
+    }
+    const mic = labelled(DICTATE.start);
+    if (!mic) return 'no-mic';
+    const el = inputBox();
+    if (el) el.focus();
+    micLabel = mic.getAttribute('aria-label') || '';
+    mic.click();
+    dictating = true;
+    return 'started';
+  };
+
   G.stats = () => JSON.stringify({
     treated: treated.size,
     body: document.body && document.body.style.backgroundColor,

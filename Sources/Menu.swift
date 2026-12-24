@@ -88,6 +88,9 @@ extension AppDelegate {
         let listen = NSMenu(title: "Listen")
         listenItem = listen.addItem(withTitle: "Start Recording", action: #selector(toggleListening), keyEquivalent: "r")
         listenItem.keyEquivalentModifierMask = [.control, .option]
+        let dictate = listen.addItem(withTitle: "Dictate, Then Send", action: #selector(dictateAndSend), keyEquivalent: "d")
+        dictate.keyEquivalentModifierMask = [.control, .option]
+        listen.addItem(.separator())
         let discard = listen.addItem(withTitle: "Discard Recording", action: #selector(cancelListening), keyEquivalent: "\u{8}")
         discard.keyEquivalentModifierMask = [.control, .option]
         listen.addItem(.separator())
@@ -185,6 +188,27 @@ extension AppDelegate {
     @objc func zoomIn() { setZoom(webView.pageZoom + 0.1) }
     @objc func zoomOut() { setZoom(webView.pageZoom - 0.1) }
 
+    /// One shortcut for speaking a prompt: the first press brings the window
+    /// forward and starts the page's own dictation; the next press finishes it
+    /// and sends what was said.
+    @objc func dictateAndSend() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        webView.callAsyncJavaScript("return window.__glass ? await window.__glass.dictate() : 'no-mic'",
+                                    arguments: [:], in: nil, in: .page) { [weak self] result in
+            var outcome = "no-mic"
+            if case .success(let value) = result, let value = value as? String { outcome = value }
+            dlog("dictate:", outcome)
+            switch outcome {
+            case "started": self?.flash("Dictating. Press Control+Option+D again to send", seconds: 4)
+            case "sent": self?.flash("Sent", seconds: 1.5)
+            case "typed": self?.flash("Your words are in the box, but the page would not send them", seconds: 4)
+            case "empty": self?.flash("Nothing was heard, so nothing was sent", seconds: 3)
+            default: self?.flash("No dictate button on this page", seconds: 3)
+            }
+        }
+    }
+
     @objc func toggleWindow() {
         if NSApp.isActive && window.isVisible && window.isKeyWindow {
             NSApp.hide(nil)
@@ -244,7 +268,11 @@ extension AppDelegate {
             let which = key.id
             DispatchQueue.main.async {
                 guard let app = NSApp.delegate as? AppDelegate else { return }
-                if which == 2 { app.toggleListening() } else { app.toggleWindow() }
+                switch which {
+                case 2: app.toggleListening()
+                case 3: app.dictateAndSend()
+                default: app.toggleWindow()
+                }
             }
             return noErr
         }, 1, &spec, nil, nil)
@@ -257,5 +285,10 @@ extension AppDelegate {
         let recordID = EventHotKeyID(signature: OSType(0x474C_4153), id: 2)
         RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(controlKey | optionKey), recordID,
                             GetApplicationEventTarget(), 0, &recordRef)
+        // Control+Option+D brings the window forward and starts dictating; again sends.
+        var dictateRef: EventHotKeyRef?
+        let dictateID = EventHotKeyID(signature: OSType(0x474C_4153), id: 3)
+        RegisterEventHotKey(UInt32(kVK_ANSI_D), UInt32(controlKey | optionKey), dictateID,
+                            GetApplicationEventTarget(), 0, &dictateRef)
     }
 }

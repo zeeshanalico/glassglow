@@ -84,6 +84,8 @@ The five buttons at the top right of the window:
 | Leaf | Zen mode on or off | Ctrl+Cmd+Z |
 | Record | Starts recording; press again to stop and add the text to the chat. While it is transcribing, pressing it cancels | Ctrl+Option+R |
 
+**Speak a prompt from anywhere: Ctrl+Option+D.** The first press brings Glassglow forward and starts the page's own dictation (the microphone in the input box). Press it again to finish and send what you said. It is also in the Listen menu as *Dictate, Then Send*.
+
 Everything is also in the menu bar:
 
 - **View** – Background Opacity, Blur, Glass Style, sidebar, Text Colour, Zen Mode, New Chat
