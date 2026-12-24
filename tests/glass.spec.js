@@ -416,6 +416,35 @@ test('the input hint carries the app name, other hints are left alone', async ({
   expect(hints[1]).toContain('Describe an image');
 });
 
+test('zen: a button the page adds while you type never shows, not even for a moment', async ({ page }) => {
+  await open(page, { zen: true });
+  await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+  // Measured in the same breath as the button is added, before any timer can run.
+  const widths = await page.evaluate(() => {
+    const add = (label, testid) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = 'x';
+      if (label) b.setAttribute('aria-label', label);
+      if (testid) b.setAttribute('data-testid', testid);
+      document.querySelector('form .trail').appendChild(b);
+      return b.offsetWidth;
+    };
+    return {
+      send: add('Send prompt', 'send-button'), voice: add('Start Voice'), model: add(null, 'model-switcher'),
+      stop: add('Stop streaming', 'stop-button'), dictate: add('Dictate button'),
+    };
+  });
+  expect(widths.send).toBe(0);
+  expect(widths.voice).toBe(0);
+  expect(widths.model).toBe(0);
+  expect(widths.stop).toBeGreaterThan(0);
+  expect(widths.dictate).toBeGreaterThan(0);
+  // Outside zen they are all back.
+  await page.evaluate(() => window.__glass.setZen(false));
+  await expect(page.locator('form button[aria-label="Send prompt"]')).toBeVisible();
+});
+
 test.describe('switching and loading', () => {
   const veiled = (page) => page.evaluate(() => document.documentElement.hasAttribute('data-glass-veil'));
 

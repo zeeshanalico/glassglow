@@ -62,6 +62,13 @@ let glassScript = #"""
     return rule;
   }
 
+  // The buttons zen hides in ChatGPT's input box (compact() marks the same
+  // ones): everything named below except Dictate and Stop.
+  const ZEN_DROP = '[data-glass-strip] :is(button,[role="button"]):is(' +
+    ['add files', 'attach', 'model', 'send', 'voice'].map((w) => '[aria-label*="' + w + '" i]').join(',') + ',' +
+    ['composer-plus', 'model', 'send', 'voice'].map((w) => '[data-testid*="' + w + '" i]').join(',') + ')' +
+    ['aria-label', 'data-testid'].map((a) => ':not([' + a + '*="dictat" i]):not([' + a + '*="stop" i])').join('');
+
   function writeStyle() {
     const a = Math.max(0, Math.min(100, G.alpha));
     // A header holding the Log in button stays, or there is no way to sign in.
@@ -87,6 +94,11 @@ let glassScript = #"""
         // the window's title bar, text fades out before it reaches the buttons.
         ? HEADER + '{opacity:0 !important;pointer-events:none !important}' +
           '[data-glass-fine],[data-glass-actions],[data-glass-zenhide],[data-glass-noafter]::after{display:none !important}' +
+          // Buttons zen leaves out of the input box. The page adds and removes
+          // some as you type (Send on the first letter, Voice when the box is
+          // emptied), so the stylesheet hides them the instant they exist;
+          // waiting for the next check would let them flash.
+          ZEN_DROP + '{display:none !important}' +
           // The input box as a plain strip: no border, no rounded corners.
           '[data-glass-strip],[data-glass-strip] :not(button):not([role="button"]){border-radius:0 !important;' +
           'box-shadow:none !important;border-color:transparent !important;outline:none !important}' +
