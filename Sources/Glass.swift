@@ -65,11 +65,17 @@ let glassScript = #"""
   function writeStyle() {
     const a = Math.max(0, Math.min(100, G.alpha));
     // A header holding the Log in button stays, or there is no way to sign in.
-    const HEADER = 'body header:not(article header):not([data-glass-keep])';
+    // (Headers inside articles and dialogs are content, not the page's top bar.)
+    const HEADER = 'body header:not(article header):not([role="dialog"] header):not([data-glass-keep])';
     style.textContent =
       ':root{--glass-a:' + a + '%;--glass-p:' + a / 2 + '%;--glass-c:' +
       '12%;--glass-e:35%}' + // panels keep their own light tint whatever the slider says
       'html{background:transparent !important}' +
+      // A page that is still being put into its zen layout stays unseen, so
+      // it appears already arranged instead of changing in front of you.
+      'html[data-glass-veil] body{opacity:0 !important}' +
+      // Your own message on Google: no bubble, no outline.
+      '[data-glass-bubble]{background:transparent !important;border-color:transparent !important;box-shadow:none !important}' +
       '[data-glass-pseudo]::before,[data-glass-pseudo]::after{background:transparent !important}' +
       // The open sidebar lies over the conversation; blur what is under it.
       SIDEBAR + '{-webkit-backdrop-filter:blur(22px) saturate(1.3) !important;backdrop-filter:blur(22px) saturate(1.3) !important}' +
@@ -423,17 +429,19 @@ let glassScript = #"""
       if (w < 40 || h < 24) return;
       found.push([Math.round(x), Math.round(y), Math.round(w), Math.round(h), Math.round(parseFloat(cs.borderTopLeftRadius) || 0)]);
     };
-    const sb = sidebarOpen() ? findSidebar() : null;
+    const veiled = document.documentElement.hasAttribute('data-glass-veil');
+    const sb = !veiled && sidebarOpen() ? findSidebar() : null;
     add(sb);
     // The input box is whichever tinted element inside the form is largest
     // (the form itself is often just an unrounded wrapper).
     let box = null, area = 0;
-    for (const el of document.querySelectorAll('form[data-glass], form [data-glass]')) {
+    for (const el of veiled ? [] : document.querySelectorAll(
+        'form[data-glass], form [data-glass], [data-glass-strip][data-glass], [data-glass-strip] [data-glass]')) {
       const size = el.offsetWidth * el.offsetHeight;
       if (size > area) { box = el; area = size; }
     }
     add(box);
-    for (const el of document.querySelectorAll(ELEVATED)) {
+    for (const el of veiled ? [] : document.querySelectorAll(ELEVATED)) {
       if (sb && (sb === el || sb.contains(el) || el.contains(sb))) continue;
       if (el.parentElement && el.parentElement.closest(ELEVATED)) continue;
       if (!el.hasAttribute('data-glass') && !el.querySelector('[data-glass]')) continue;
@@ -460,40 +468,47 @@ let glassScript = #"""
       const size = r.width * r.height + (f.closest('#thread-bottom-container') ? 1e7 : 0);
       if (size > area) { best = f; area = size; }
     }
-    return best;
+    return best || earlyBox();
+  }
+  // While the page is still starting up there is no form yet, only a stand-in
+  // input box built the same way. Zen arranges that one too, so the layout is
+  // right from the first moment instead of changing seconds later.
+  function earlyBox() {
+    if (document.querySelector('form')) return null;
+    const t = [...document.querySelectorAll('main textarea, [role="main"] textarea')].find((x) => x.offsetWidth > 0);
+    if (!t || t.closest(ELEVATED)) return null;
+    for (let p = t.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (parseFloat(getComputedStyle(p).borderTopLeftRadius) >= 12) return p;
+    }
+    return null;
   }
   let afterChecked = new WeakSet();
-  const ZEN_ROW = ['grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'align-items', 'padding-bottom', 'padding-top'];
-  const ZEN_CELL = ['grid-row', 'grid-column', 'grid-area', 'min-height', 'order'];
+  // Takes a mark off every element carrying it, along with the inline styles
+  // that were set with it.
+  function clearMark(name, props) {
+    for (const el of document.querySelectorAll('[' + name + ']')) {
+      for (const prop of props || []) el.style.removeProperty(prop);
+      el.removeAttribute(name);
+    }
+  }
+  // What zen sets on ChatGPT's input box, by mark.
+  const ZEN_MARKS = {
+    'data-glass-strip': ['width', 'max-width', 'align-self', 'margin-left', 'margin-right', 'transform'],
+    'data-glass-drop': [],
+    'data-glass-row': ['grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'align-items', 'padding-bottom', 'padding-top'],
+    'data-glass-cell': ['grid-area', 'min-height'],
+    'data-glass-flat': ['padding-bottom', 'margin-bottom'],
+    'data-glass-noafter': [], 'data-glass-zenhide': [], 'data-glass-actions': [],
+  };
   // Puts back everything zen rearranged.
   function undoZen() {
-    for (const f of document.querySelectorAll('[data-glass-strip]')) {
-      for (const prop of ['width', 'max-width', 'align-self', 'margin-left', 'margin-right', 'transform']) f.style.removeProperty(prop);
-      f.removeAttribute('data-glass-strip');
-      f.removeAttribute('data-glass-drop');
-    }
-    for (const g of document.querySelectorAll('[data-glass-row]')) {
-      for (const prop of ZEN_ROW) g.style.removeProperty(prop);
-      g.removeAttribute('data-glass-row');
-    }
-    for (const c of document.querySelectorAll('[data-glass-cell]')) {
-      for (const prop of ZEN_CELL) c.style.removeProperty(prop);
-      c.removeAttribute('data-glass-cell');
-    }
-    document.querySelectorAll('[data-glass-flat]').forEach((el) => {
-    el.style.removeProperty('padding-bottom');
-    el.style.removeProperty('margin-bottom');
-    el.removeAttribute('data-glass-flat');
-  });
-    document.querySelectorAll('[data-glass-noafter]').forEach((el) => el.removeAttribute('data-glass-noafter'));
-    document.querySelectorAll('[data-glass-zenhide]').forEach((el) => el.removeAttribute('data-glass-zenhide'));
-    document.querySelectorAll('[data-glass-actions]').forEach((el) => el.removeAttribute('data-glass-actions'));
+    for (const name in ZEN_MARKS) clearMark(name, ZEN_MARKS[name]);
     afterChecked = new WeakSet();
   }
-  const G_MARKS = ['data-glass-gdock', 'data-glass-gflat', 'data-glass-ggrid', 'data-glass-gcell', 'data-glass-zenhide', 'data-glass-actions'];
-  function undoGoogle() {
-    for (const a of G_MARKS) for (const el of document.querySelectorAll('[' + a + ']')) el.removeAttribute(a);
-  }
+  // Google's layout is done by the stylesheet alone, so its marks carry no styles.
+  const G_BOX_MARKS = ['data-glass-gdock', 'data-glass-gflat', 'data-glass-ggrid', 'data-glass-gcell', 'data-glass-zenhide'];
+  const G_MARKS = G_BOX_MARKS.concat('data-glass-actions');
+  function undoGoogle() { G_MARKS.forEach((name) => clearMark(name)); }
   // Zen for Google's AI Mode. Google's class names are scrambled and change, so
   // everything is found by role, label and layout instead.
   function compactGoogle() {
@@ -527,12 +542,7 @@ let glassScript = #"""
     if (!t) return;
     // Marks left on an input box the page has since replaced or rebuilt.
     const stale = [...document.querySelectorAll('[data-glass-ggrid],[data-glass-gdock]')].some((el) => !el.contains(t));
-    if (stale) {
-      for (const a of G_MARKS) {
-        if (a === 'data-glass-actions') continue;
-        for (const el of document.querySelectorAll('[' + a + ']')) el.removeAttribute(a);
-      }
-    }
+    if (stale) G_BOX_MARKS.forEach((name) => clearMark(name));
     const label = (b) => b.getAttribute('aria-label') || '';
     // The input box: the nearest rounded ancestor; its dock: the fixed bar holding it.
     let box = null, dock = null;
@@ -631,14 +641,6 @@ let glassScript = #"""
       const drop = /add files|attach|composer-plus|model|\bsend\b|send-button|voice/i.test(label) && !/dictat|stop/i.test(label);
       if (drop) b.setAttribute('data-glass-zenhide', ''); else b.removeAttribute('data-glass-zenhide');
     }
-    const flat = (el, on) => {
-      for (const side of ['padding-bottom', 'margin-bottom']) {
-        if (on) el.style.setProperty(side, '0px', 'important'); else el.style.removeProperty(side);
-      }
-      if (on) el.setAttribute('data-glass-flat', ''); else el.removeAttribute('data-glass-flat');
-    };
-    const ROW = ['grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'align-items', 'padding-bottom', 'padding-top'];
-    const CELL = ['grid-row', 'grid-column', 'grid-area', 'min-height', 'order'];
     if (G.zen) {
       if (grid) {
         grid.style.setProperty('grid-template-areas', 'none', 'important');
@@ -661,7 +663,11 @@ let glassScript = #"""
       }
       // Nothing below the input box: it rests on the window's bottom edge.
       for (let p = form; p && p !== document.body; p = p.parentElement) {
-        if (!p.hasAttribute('data-glass-flat')) flat(p, true);
+        if (!p.hasAttribute('data-glass-flat')) {
+          p.style.setProperty('padding-bottom', '0px', 'important');
+          p.style.setProperty('margin-bottom', '0px', 'important');
+          p.setAttribute('data-glass-flat', '');
+        }
         // The page also pads below the box with an empty ::after block.
         if (p === form) continue;
         if (!p.hasAttribute('data-glass-noafter') && !afterChecked.has(p)) {
@@ -680,7 +686,7 @@ let glassScript = #"""
       // "The window" here is the chat area: beside a docked sidebar in a wide
       // window, the strip stops at the sidebar's edge.
       const r = form.getBoundingClientRect();
-      const mainEl = form.closest('main');
+      const mainEl = form.closest('main, [role="main"]');
       const area = mainEl ? mainEl.getBoundingClientRect()
         : { left: 0, right: document.documentElement.clientWidth, bottom: innerHeight };
       const pull = (side, gap) => {
@@ -739,39 +745,104 @@ let glassScript = #"""
   }
 
   let queued = new Set(), timer = 0, lastFlush = 0, lastMark = 0, markTimer = 0;
-  function mark() {
-    if (SITE === 'google') {
-      // Your own message never gets a bubble here either. Google marks it for
-      // screen readers with a hidden "You said:" heading.
-      try {
-        for (const h of document.querySelectorAll('[role="main"] h2, [role="main"] h3')) {
-          if (!/^You said/.test(h.textContent) || !h.parentElement) continue;
-          for (const el of h.parentElement.querySelectorAll('*')) {
-            if (el.hasAttribute('data-glass-bubble') || el.closest('[data-glass-actions]')) continue;
-            const c = getComputedStyle(el).backgroundColor;
-            if (alphaOf(c) > 0.05 && el.offsetWidth > 0 && !el.matches('button, [role="button"]')) {
-              el.setAttribute('data-glass-bubble', '');
+  // Your own message never gets a bubble on Google either. Google marks it
+  // for screen readers with a hidden "You said:" heading.
+  function markGoogle() {
+    try {
+      for (const h of document.querySelectorAll('[role="main"] h2, [role="main"] h3')) {
+        if (!/^You said/.test(h.textContent) || !h.parentElement) continue;
+        for (const el of h.parentElement.querySelectorAll('*')) {
+          if (el.hasAttribute('data-glass-bubble')) {
+            // A colour the page forces on the element itself outranks the stylesheet.
+            if (el.style.getPropertyPriority('background-color') === 'important' && el.style.backgroundColor !== 'transparent') {
               el.style.setProperty('background-color', 'transparent', 'important');
             }
+            continue;
+          }
+          if (el.closest('[data-glass-actions]') || !el.offsetWidth || el.matches('button, [role="button"]')) continue;
+          const cs = getComputedStyle(el);
+          // The stylesheet clears whatever carries this mark. (Google sets the
+          // bubble's colour on the element itself, which would undo a style set here.)
+          if (alphaOf(cs.backgroundColor) > 0.05 || (parseFloat(cs.borderTopWidth) > 0 && alphaOf(cs.borderTopColor) > 0.05) || cs.boxShadow !== 'none') {
+            el.setAttribute('data-glass-bubble', '');
           }
         }
-      } catch (e) { G.lastError = 'google bubble: ' + e; }
-      // The input hint carries the app's name here too.
-      for (const t of document.querySelectorAll('textarea[placeholder^="Ask"]')) {
-        if (t.placeholder !== 'Ask Glassglow') t.placeholder = 'Ask Glassglow';
       }
+    } catch (e) { G.lastError = 'google bubble: ' + e; }
+  }
+  // The input hint carries the app's name. (ChatGPT's real input box takes its
+  // hint from the stylesheet; this covers Google's and ChatGPT's early stand-in.)
+  function nameHint() {
+    for (const t of document.querySelectorAll(SITE === 'google' ? 'textarea[placeholder^="Ask"]' : 'textarea[placeholder="Ask ChatGPT"]')) {
+      if (t.placeholder !== 'Ask Glassglow') t.placeholder = 'Ask Glassglow';
     }
+  }
+  function mark() {
+    clearTimeout(markTimer);
     markTimer = 0;
     lastMark = performance.now();
-    for (const step of [markHeaders, markFinePrint, compact]) {
+    for (const step of [nameHint, SITE === 'google' ? markGoogle : markHeaders, markFinePrint, compact]) {
       try { step(); } catch (e) { G.lastError = step.name + ': ' + e; }
     }
   }
+
+  // Zen's layout is in place once the input box carries its mark.
+  const ARRANGED = SITE === 'google' ? '[data-glass-ggrid]' : '[data-glass-strip]';
+  const arranged = () => !!document.querySelector(ARRANGED);
+  // ...and it is the final one once the real form (not the early stand-in) carries it.
+  const settled = () => {
+    const el = document.querySelector(ARRANGED);
+    return !!el && (SITE === 'google' || el.tagName === 'FORM' || !document.querySelector('form'));
+  };
+  // The moment the page builds (or rebuilds) its input box, zen arranges it:
+  // on the next frame, not at the next routine check.
+  let arrangeTimer = 0;
+  function arrangeSoon() {
+    if (!G.zen || arrangeTimer) return;
+    // (A page that has gone this long without an input box is checked less often.)
+    arrangeTimer = setTimeout(() => {
+      arrangeTimer = 0;
+      if (settled()) return;
+      try { compact(); nameHint(); } catch (e) { G.lastError = 'arrange: ' + e; }
+      if (arranged()) { unveil(); scan(document.querySelector(ARRANGED)); try { reportPanels(); } catch (e) {} }
+    }, performance.now() < 15000 ? 16 : 250);
+  }
+  // A freshly loaded page stays unseen until zen has arranged it. It is shown
+  // anyway when it turns out to have no input box, or after a few seconds.
+  let veilTimer = 0, noInputSince = 0;
+  function unveil() {
+    clearInterval(veilTimer);
+    veilTimer = 0;
+    document.documentElement.removeAttribute('data-glass-veil');
+    if (G.timeline.zen == null && arranged()) G.timeline.zen = Math.round(performance.now());
+  }
+  function veil() {
+    if (!G.zen) return;
+    document.documentElement.setAttribute('data-glass-veil', '');
+    veilTimer = setInterval(() => {
+      const now = performance.now();
+      if (arranged() || now > 4000) return unveil();
+      const input = [...document.querySelectorAll('textarea, [contenteditable="true"]')].some((x) => x.offsetWidth > 0);
+      if (input && G.timeline.input == null) G.timeline.input = Math.round(now);
+      if (input || document.readyState !== 'complete') { noInputSince = 0; arrangeSoon(); }
+      else if (!noInputSince) noInputSince = now;
+      else if (now - noInputSince > 400) unveil();
+    }, 30);
+  }
+
   function flush() {
     timer = 0;
     lastFlush = performance.now();
     const nodes = queued; queued = new Set();
-    for (const n of nodes) if (n.isConnected) scan(n);
+    for (const n of nodes) {
+      if (!n.isConnected) continue;
+      // Scanning a node covers everything inside it, so one that sits inside
+      // another queued node is skipped.
+      let inside = false;
+      for (let p = n.parentNode; p && !inside; p = p.parentNode) inside = nodes.has(p);
+      if (!inside) scan(n);
+    }
+    nameHint();
     // While a reply streams in this runs many times a second; the layout
     // checks only need to keep up roughly, so they run at most twice a second.
     if (performance.now() - lastMark > 500) mark();
@@ -781,8 +852,9 @@ let glassScript = #"""
   function start() {
     writeStyle();
     document.documentElement.appendChild(style);
+    veil();
     scan();
-    if (document.body) { markHeaders(); markFinePrint(); compact(); }
+    if (document.body) { mark(); if (arranged()) unveil(); }
     // Panels that slide in over the page (the sidebar, its dimming sheet,
     // menus) arrive with a solid colour. They are cleared here, before the
     // browser draws them even once, so they never flash dark.
@@ -803,6 +875,7 @@ let glassScript = #"""
         setTimeout(() => { try { reportPanels(); } catch (e) {} }, 120);
       }
       if (queued.size && !timer) timer = setTimeout(flush, 120);
+      if (G.zen && queued.size && !settled()) arrangeSoon();
     }).observe(document.documentElement, { childList: true, subtree: true });
 
     let cycle = 0;
@@ -860,7 +933,7 @@ let glassScript = #"""
     document.addEventListener('mouseleave', () => sendCursor('auto'));
   }
 
-  G.rescan = () => { revalidate(); scan(); markHeaders(); markFinePrint(); compact(); };
+  G.rescan = () => { revalidate(); scan(); mark(); };
   // The slider fires many times a second: move two variables, not the stylesheet.
   G.setAlpha = (v) => {
     G.alpha = v;
@@ -868,7 +941,12 @@ let glassScript = #"""
     document.documentElement.style.setProperty('--glass-a', a + '%');
     document.documentElement.style.setProperty('--glass-p', a / 2 + '%');
   };
-  G.setZen = (v) => { G.zen = !!v; writeStyle(); try { compact(); } catch (e) { G.lastError = 'compact: ' + e; } };
+  G.setZen = (v) => {
+    G.zen = !!v;
+    if (!G.zen) unveil();
+    writeStyle();
+    try { compact(); } catch (e) { G.lastError = 'compact: ' + e; }
+  };
   G.setText = (v) => { G.text = String(v); writeStyle(); };
   // Height of the window's title bar over the page, in page pixels (0 = none).
   G.setTopInset = (px) => { G.topInset = Math.max(0, +px || 0); writeStyle(); };
@@ -899,7 +977,7 @@ let glassScript = #"""
         (f.hasAttribute('data-glass-strip') ? ' strip' : '');
     }),
     composer: !!composerForm(), cursor: G.cursorSeen || null, size: innerWidth + 'x' + innerHeight,
-    work: G.workReport ? G.workReport() : null,
+    work: G.workReport ? G.workReport() : null, timeline: G.timeline,
   });
 
   // How long the script's own jobs take, for Copy Diagnostics: per job,
@@ -918,6 +996,10 @@ let glassScript = #"""
   reportPanels = timed('panels', reportPanels); reportSidebar = timed('sidebar', reportSidebar);
   G.workReport = () => Object.keys(G.work).map((k) =>
     k + ' ' + G.work[k][0] + 'x ' + Math.round(G.work[k][1]) + 'ms max ' + Math.round(G.work[k][2]) + 'ms').join(', ');
+
+  // When the input box first showed and when zen had it arranged, in
+  // milliseconds since the page started (for Copy Diagnostics).
+  G.timeline = {};
 
   if (document.documentElement) start();
   else document.addEventListener('readystatechange', start, { once: true });

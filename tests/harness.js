@@ -1,5 +1,5 @@
-// Loads the real script out of Sources/Glass.swift and serves stand-in ChatGPT
-// pages at https://chatgpt.com/ (the script only runs on that host). Nothing
+// Loads the real script out of Sources/Glass.swift and serves stand-in pages
+// at https://chatgpt.com/ and https://www.google.com/ (the script only runs there). Nothing
 // here talks to the real site.
 const fs = require('fs');
 const path = require('path');
@@ -125,7 +125,66 @@ const WIDE = `<!doctype html><html><head><style>${BASE_CSS}
   document.getElementById('open').addEventListener('click', () => sb.classList.remove('rail'));
 </script></body></html>`;
 
-const PAGES = { signedIn: SIGNED_IN, signedOut: SIGNED_OUT, wide: WIDE };
+// Like the real page while it loads: first a stand-in input box built like the
+// real one but with no form, and the real form only after the page's scripts ran.
+const LATE = `<!doctype html><html><head><style>${BASE_CSS}</style></head><body><div class="column">
+  <header><span>Chat title</span></header>
+  <main><p>What's on your mind?</p>
+  <div id="shell"><div class="body" style="border-radius:24px;background:rgb(48,48,48);padding:12px"><div class="grid">
+    <div class="lead"><button type="button" aria-label="Add files and more">+</button></div>
+    <div class="text"><textarea placeholder="Ask ChatGPT"></textarea></div>
+    <div class="trail"><button type="button" aria-label="Dictate">m</button><button type="button" aria-label="Loading voice">v</button></div>
+  </div></div></div>
+  </main>
+</div><script>
+  setTimeout(() => {
+    document.getElementById('shell').outerHTML = '<div id="thread-bottom-container"><form><div class="grid">' +
+      '<div class="lead"><button type="button" aria-label="Add files and more">+</button></div>' +
+      '<div class="text"><textarea placeholder="Ask ChatGPT"></textarea></div>' +
+      '<div class="trail"><button type="button" aria-label="Dictate">m</button><button type="button" class="send" aria-label="Send"></button></div>' +
+      '</div></form></div>';
+  }, 700);
+</script></body></html>`;
+
+// A page with no input box at all.
+const NO_INPUT = `<!doctype html><html><head><style>${BASE_CSS}</style></head><body><div class="column">
+  <header><span>Library</span></header><main><p>Nothing to type into here.</p></main>
+</div></body></html>`;
+
+// Google's AI Mode, as far as the script cares: a top bar, a conversation with
+// icon rows, and an input box in a bar fixed to the bottom. The input box is
+// built a moment after the page, as on the real site.
+const GOOGLE = `<!doctype html><html><head><style>
+  html, body { margin: 0; height: 100%; background: rgb(31, 31, 31); color: #eee; font: 14px sans-serif; }
+  header { height: 116px; background: rgb(31, 31, 31); }
+  .dock { position: fixed; left: 0; right: 0; bottom: 0; padding: 16px 40px 24px; }
+  .box { border-radius: 28px; background: rgb(48, 49, 52); padding: 12px; }
+  .grid { display: flex; flex-wrap: wrap; }
+  .text { flex: 1 0 100%; } textarea { width: 100%; background: transparent; color: inherit; border: 0; }
+  .said { background: rgb(60, 64, 67); border: 1px solid rgb(90, 94, 97); border-radius: 18px; padding: 8px 12px; display: inline-block; }
+</style></head><body>
+  <header><div role="navigation"><a href="/search?udm=2">Images</a></div>
+    <a role="button" aria-label="AI Mode history" href="#">h</a><a aria-label="Google Account: Test" href="#">T</a></header>
+  <div role="main">
+    <div><h2 style="position:absolute;clip:rect(0 0 0 0)">You said:</h2><div class="said" id="said">hi</div></div>
+    <p>Hello there.</p>
+    <div class="icons"><button aria-label="Copy text">c</button><button aria-label="Good response">g</button></div>
+  </div>
+  <div id="sfooter">footer</div>
+<script>
+  setTimeout(() => {
+    const dock = document.createElement('div');
+    dock.className = 'dock';
+    dock.innerHTML = '<div class="box"><div class="grid"><div class="text"><textarea placeholder="Ask anything"></textarea></div>' +
+      '<div class="tools"><button aria-label="Add files, tools, and more">+</button></div>' +
+      '<div class="end"><button aria-label="Microphone">m</button><button aria-label="Send">s</button></div></div></div>';
+    document.body.appendChild(dock);
+    // The real page sets the bubble's colour on the element itself, after the fact.
+    document.getElementById('said').style.backgroundColor = 'rgb(43, 45, 49)';
+  }, 300);
+</script></body></html>`;
+
+const PAGES = { signedIn: SIGNED_IN, signedOut: SIGNED_OUT, wide: WIDE, late: LATE, noInput: NO_INPUT, google: GOOGLE };
 
 // Opens a stand-in page with the glass script installed the way the app does it
 // (before the page's own scripts). Messages to the app land in window.__sent.
