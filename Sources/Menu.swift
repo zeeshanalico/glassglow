@@ -115,12 +115,35 @@ extension AppDelegate {
         let answer = assistMenu.addItem(withTitle: "Answer Now", action: #selector(answerNow), keyEquivalent: "\r")
         answer.keyEquivalentModifierMask = [.control, .option]
         answer.toolTip = "Sends the question that was just heard, or whatever has been said so far."
+        let screen = assistMenu.addItem(withTitle: "Ask About the Screen", action: #selector(askAboutScreen), keyEquivalent: "s")
+        screen.keyEquivalentModifierMask = [.control, .option]
+        screen.toolTip = "Sends a picture of your screen, without Glassglow in it, and asks for the answer to what it shows."
         assistMenu.addItem(.separator())
         assistAutoItem = assistMenu.addItem(withTitle: "Answer Questions Automatically", action: #selector(toggleAssistAuto), keyEquivalent: "")
         assistAutoItem?.toolTip = "Sends each finished question from your account without waiting for the shortcut."
         assistWhisperItem = assistMenu.addItem(withTitle: "Transcribe with Whisper", action: #selector(toggleAssistWhisper), keyEquivalent: "")
         assistWhisperItem?.toolTip = "Uses a Whisper model on this Mac (a 190 MB download the first time). Off uses macOS's own speech recognition."
+        assistMeItem = assistMenu.addItem(withTitle: "Include What I Say", action: #selector(toggleAssistHearsMe), keyEquivalent: "")
+        assistMeItem?.toolTip = "Transcribes your microphone on this Mac and passes what you said along with the next question."
+        assistMenu.addItem(.separator())
+        let lengthMenu = NSMenu(title: "Answer Length")
+        for (tag, name) in assistLengths.enumerated() {
+            let item = lengthMenu.addItem(withTitle: name, action: #selector(chooseAssistLength(_:)), keyEquivalent: "")
+            item.tag = tag
+            assistLengthItems.append(item)
+        }
+        assistMenu.addItem(submenu(lengthMenu, title: "Answer Length"))
+        let answerStyleMenu = NSMenu(title: "Answer Style")
+        for (tag, name) in assistStyles.enumerated() {
+            let item = answerStyleMenu.addItem(withTitle: name, action: #selector(chooseAssistStyle(_:)), keyEquivalent: "")
+            item.tag = tag
+            assistStyleItems.append(item)
+        }
+        assistMenu.addItem(submenu(answerStyleMenu, title: "Answer Style"))
         assistMenu.addItem(withTitle: "Notes for Live Assist…", action: #selector(showAssistNotes), keyEquivalent: "")
+        assistMenu.addItem(.separator())
+        assistMenu.addItem(withTitle: "Copy Transcript", action: #selector(copyTranscript), keyEquivalent: "")
+        assistMenu.addItem(withTitle: "Save Transcript…", action: #selector(saveTranscript), keyEquivalent: "")
         main.addItem(submenu(assistMenu, title: "Assist"))
 
         let win = NSMenu(title: "Window")
@@ -377,6 +400,7 @@ extension AppDelegate {
                 case 3: app.dictateAndSend()
                 case 4: app.toggleAssist()
                 case 5: app.answerNow()
+                case 6: app.askAboutScreen()
                 default: app.toggleWindow()
                 }
             }
@@ -405,7 +429,11 @@ extension AppDelegate {
         let answerStatus = RegisterEventHotKey(UInt32(kVK_Return), UInt32(controlKey | optionKey),
                                                EventHotKeyID(signature: OSType(0x474C_4153), id: 5),
                                                GetApplicationEventTarget(), 0, &answerRef)
-        let taken = hotKeysTaken([("Space", status), ("R", recordStatus), ("D", dictateStatus), ("A", assistStatus), ("Return", answerStatus)])
+        var screenRef: EventHotKeyRef?
+        let screenStatus = RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(controlKey | optionKey),
+                                               EventHotKeyID(signature: OSType(0x474C_4153), id: 6),
+                                               GetApplicationEventTarget(), 0, &screenRef)
+        let taken = hotKeysTaken([("Space", status), ("R", recordStatus), ("D", dictateStatus), ("A", assistStatus), ("Return", answerStatus), ("S", screenStatus)])
         if !taken.isEmpty {
             NSLog("Glassglow: could not register global shortcuts: %@", taken.joined(separator: ", "))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in

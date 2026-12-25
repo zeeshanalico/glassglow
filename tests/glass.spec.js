@@ -962,7 +962,8 @@ test.describe('regressions: ChatGPT zen', () => {
   test('the page is shown again even when zen can find nothing to arrange', async ({ page }) => {
     await open(page, { fixture: 'noInput', zen: true });
     await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute('data-glass-veil')), { timeout: 5000 }).toBe(false);
-    expect(await page.evaluate(() => getComputedStyle(document.body).opacity)).toBe('1');
+    // The page fades back in, so full opacity arrives a moment later.
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).opacity), { timeout: 3000 }).toBe('1');
   });
 });
 
@@ -1142,6 +1143,56 @@ test.describe('regressions: Google microphone stays inside the strip', () => {
     expect(box.mic.right).toBeLessThanOrEqual(box.dock.right + 0.5);
     // and the typing area ends where the microphone begins, not under it
     expect(box.text.right).toBeLessThanOrEqual(box.mic.left + 0.5);
+  });
+});
+
+test.describe('Ask About the Screen: attaching a picture', () => {
+  const picture = 'aGVsbG8='; // five bytes standing in for a JPEG
+
+  test('the picture goes into the page\'s own file chooser', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const chooser = document.createElement('input');
+      chooser.type = 'file'; chooser.accept = 'image/*'; chooser.style.display = 'none';
+      chooser.addEventListener('change', () => { window.__files = [...chooser.files].map((f) => [f.name, f.type, f.size]); });
+      document.body.appendChild(chooser);
+    });
+    expect(await page.evaluate((p) => window.__glass.attach(p, 'screen.jpg', 'image/jpeg'), picture)).toBe('attached');
+    expect(await page.evaluate(() => window.__files)).toEqual([['screen.jpg', 'image/jpeg', 5]]);
+  });
+
+  test('a chooser that takes no pictures is left alone', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const chooser = document.createElement('input');
+      chooser.type = 'file'; chooser.accept = '.pdf'; chooser.id = 'pdf-only';
+      document.body.appendChild(chooser);
+    });
+    expect(await page.evaluate((p) => window.__glass.attach(p, 'screen.jpg', 'image/jpeg'), picture)).toBe('no-file');
+    expect(await page.evaluate(() => document.querySelector('#pdf-only').files.length)).toBe(0);
+  });
+
+  test('without a chooser the picture is pasted into the box', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      document.querySelector('form textarea').addEventListener('paste', (e) => {
+        window.__pasted = [...e.clipboardData.files].map((f) => f.name);
+        e.preventDefault();
+      });
+    });
+    expect(await page.evaluate((p) => window.__glass.attach(p, 'screen.jpg', 'image/jpeg'), picture)).toBe('attached');
+    expect(await page.evaluate(() => window.__pasted)).toEqual(['screen.jpg']);
+  });
+
+  test('a page with nowhere to put a picture says so', async ({ page }) => {
+    await open(page);
+    expect(await page.evaluate((p) => window.__glass.attach(p, 'screen.jpg', 'image/jpeg'), picture)).toBe('no-file');
+  });
+
+  test('no input box, nothing attached', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => document.querySelector('form').remove());
+    expect(await page.evaluate((p) => window.__glass.attach(p, 'screen.jpg', 'image/jpeg'), picture)).toBe('no-input');
   });
 });
 

@@ -1284,6 +1284,32 @@ let glassScript = #"""
     return 'sent';
   };
 
+  // Attaches a picture to the message being written, the way choosing a file
+  // does: through the page's own file chooser, or failing that as a paste.
+  G.attach = async (base64, name, type) => {
+    const el = inputBox();
+    if (!el || !el.offsetWidth) return 'no-input';
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], name, { type }));
+    const takes = (i) => !i.accept || /image|\*\/\*|\.jpe?g|\.png/i.test(i.accept);
+    const chooser = [...document.querySelectorAll('input[type="file"]')].filter(takes)
+      .sort((a, b) => (a.accept ? 1 : 0) - (b.accept ? 1 : 0))[0];
+    if (chooser) {
+      chooser.files = data.files;
+      chooser.dispatchEvent(new Event('input', { bubbles: true }));
+      chooser.dispatchEvent(new Event('change', { bubbles: true }));
+      return 'attached';
+    }
+    let taken = false;
+    try {
+      el.focus();
+      const paste = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+      taken = !el.dispatchEvent(paste); // a page that handles the paste cancels it
+    } catch (e) { taken = false; }
+    return taken ? 'attached' : 'no-file';
+  };
+
   // Is the page still the one this script was written for? ChatGPT and Google
   // change without notice; when a piece this script leans on is gone, the app
   // says so instead of quietly looking wrong. Only a chat page that has had

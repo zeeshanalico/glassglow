@@ -117,6 +117,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var assistItem: NSMenuItem?
     var assistAutoItem: NSMenuItem?
     var assistWhisperItem: NSMenuItem?
+    var assistMeItem: NSMenuItem?
+    var assistLengthItems: [NSMenuItem] = []
+    var assistStyleItems: [NSMenuItem] = []
+    let micStream = MicStream()
+    var roleNotesText: NSTextView?
+    var screenAskBusy = false
     var assistButton: NSButton?
     /// The notes have gone to the assistant in this Live Assist session.
     var assistPrimed = false
@@ -236,6 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     func applicationWillTerminate(_ notification: Notification) {
         assist.stop()
+        micStream.stop()
         listener.cancel() // stops the tap and removes a half-made recording
     }
 

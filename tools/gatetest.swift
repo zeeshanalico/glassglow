@@ -64,6 +64,20 @@ struct GateTest {
             failed += 1; print("FAIL normalised")
         }
 
+        // The microphone hearing the speakers is not you talking.
+        let theirs = "So tell me about a time you disagreed with your manager"
+        for (name, said, want) in [
+            ("echo of their words", "tell me about a time you disagreed with your manager", true),
+            ("echo with a misheard word", "so tell me about a time you disagree with your manager", true),
+            ("your own answer", "Sure, last year we argued about the release date for the billing project", false),
+            ("too short to judge", "your manager", false),
+        ] {
+            ran += 1
+            if QuestionGate.isEcho(said, of: theirs) != want { failed += 1; print("FAIL echo: \(name)") }
+        }
+        ran += 1
+        if QuestionGate.isEcho("tell me about it", of: "") { failed += 1; print("FAIL echo: nothing heard") }
+
         print("\(ran - failed) of \(ran) passed")
         exit(failed == 0 ? 0 : 1)
     }

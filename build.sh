@@ -20,7 +20,7 @@ swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/Glassglow" Sources/*.swift \
     -L "$W/src" -L "$W/ggml/src" -L "$W/ggml/src/ggml-metal" -L "$W/ggml/src/ggml-blas" \
     -lwhisper -lggml -lggml-cpu -lggml-metal -lggml-blas -lggml-base -lc++ \
     -framework Cocoa -framework WebKit -framework Carbon -framework ServiceManagement \
-    -framework Accelerate -framework Metal -framework MetalKit
+    -framework Accelerate -framework Metal -framework MetalKit -framework ScreenCaptureKit
 
 cp Info.plist "$APP/Contents/Info.plist"
 
@@ -35,5 +35,7 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-codesign --force --sign - "$APP"
+# Signed for local use by default. With a certificate of your own, name it in
+# GLASS_SIGN_IDENTITY: macOS then keeps the app's permissions across builds.
+codesign --force --sign "${GLASS_SIGN_IDENTITY:--}" "$APP"
 echo "Built $PWD/$APP"

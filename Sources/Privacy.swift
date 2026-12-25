@@ -80,8 +80,6 @@ extension AppDelegate {
     /// use the indicator alone proves nothing, and only a known sharing
     /// helper (Zoom's) counts.
     func screenIsCaptured() -> Bool {
-        // The app's own listening lights the same indicator as a capture.
-        if listener.state == .recording || assist.running { return false }
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         var indicator = false, helper = false
         for w in all {
@@ -93,6 +91,9 @@ extension AppDelegate {
             if owner == "CptHost" { helper = true }
         }
         if helper || NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "CptHost" }) { return true }
+        // The app's own listening lights the same indicator as a capture, so
+        // while it listens the indicator proves nothing; the helper still does.
+        if listener.state == .recording || assist.running { return false }
         // Measured: the indicator is the same two windows for the microphone,
         // for a capture and for both, and it stays lit about three seconds
         // after either stops. So it only counts once the microphone has been

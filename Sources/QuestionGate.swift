@@ -125,6 +125,17 @@ enum QuestionGate {
         return smallTalk.contains { lower.contains($0) }
     }
 
+    /// True when `said` is mostly words that `theirs` already contains: the
+    /// microphone picking up the speakers, not a second person talking.
+    static func isEcho(_ said: String, of theirs: String) -> Bool {
+        let mine = words(said)
+        guard mine.count >= 3 else { return false }
+        let heard = Set(words(theirs))
+        guard !heard.isEmpty else { return false }
+        let shared = mine.filter { heard.contains($0) }.count
+        return Double(shared) / Double(mine.count) >= 0.7
+    }
+
     /// For telling a repeat of the last question from a new one.
     static func normalised(_ text: String) -> String { words(text).joined(separator: " ") }
 }

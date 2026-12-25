@@ -67,6 +67,17 @@ fetches and builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) into
 brew install cmake
 ```
 
+### Keeping permissions across builds
+
+The script signs the app for local use only, and macOS treats every such build
+as a new app: it asks again for audio, microphone and screen permission. If
+you have a code-signing certificate in your keychain (one you make yourself in
+Keychain Access is enough for your own Mac), name it and the permissions stay:
+
+```bash
+GLASS_SIGN_IDENTITY="Your Certificate Name" ./build.sh
+```
+
 ## First run
 
 1. Open **Glassglow** from Applications.
@@ -158,8 +169,9 @@ on a call, and puts their questions to ChatGPT or Google from the account you
 are signed in to. It needs no API key. It is for conversations where everyone
 knows a tool is helping: practice interviews, your own meetings, lectures.
 
-1. Choose **Assist → Notes for Live Assist…** and write your background, the
-   role, and how you want answers. This is optional.
+1. Choose **Assist → Notes for Live Assist…** and write about yourself (your
+   background and experience) and about the conversation (the role, the
+   company, the agenda). This is optional.
 2. Press Control+Option+A, or the ear button in the title bar. The status line
    shows the words as they are heard.
 3. When a question has been heard the status line shows it. Press
@@ -167,6 +179,27 @@ knows a tool is helping: practice interviews, your own meetings, lectures.
 
 Turn on **Assist → Answer Questions Automatically** to send each question
 without pressing anything. It is off to begin with.
+
+**Answer Length** (short, medium, detailed) and **Answer Style** (key points
+to expand on, or the exact words to say) under the Assist menu change the
+instruction the assistant is given. A change takes effect with the next
+question.
+
+**Ask About the Screen** (Control+Option+S) sends a picture of the display
+your pointer is on, without Glassglow in it, and asks for the answer to what
+it shows: a coding problem, a slide, a diagram. It works with or without Live
+Assist running. macOS asks once for permission to record the screen.
+
+**Include What I Say** also transcribes your microphone, on your Mac, and
+passes what you said along with the next question, so the assistant does not
+repeat your own answer back to you. Your words never trigger an answer. It is
+off to begin with. With speakers the microphone hears the other person too;
+words that match what was just heard from the Mac are left out.
+
+**Copy Transcript** and **Save Transcript…** give you what was heard in the
+session, one line per stretch of speech with the time and who spoke. It is
+kept in memory until Live Assist is next started, and is written to disk only
+when you save it.
 
 How it decides what a question is: it waits for the speaker to pause (about a
 second after something shaped like a question, longer after anything else).
@@ -193,8 +226,11 @@ Things to know:
 
 - Speech is turned into text on your Mac. Only the question's text goes to
   ChatGPT or Google, as a message from you.
-- Only the Mac's sound is heard, never your microphone, so your own voice is
-  not transcribed. Anything else the Mac plays (a video, music with words) is.
+- Only the Mac's sound is heard unless you turn on **Include What I Say**.
+  Anything else the Mac plays (a video, music with words) is transcribed too.
+- A picture of your screen goes to ChatGPT or Google as an attachment from
+  your account, with everything visible on that display. Close what you
+  would not want uploaded first.
 - After the question is sent, the answer takes as long as the site takes.
 - If you are typing in the box yourself, a question is not sent over your text.
 - The first question of a session carries your notes and a short instruction
@@ -202,8 +238,10 @@ Things to know:
 - Sending messages automatically is against OpenAI's terms for ChatGPT's
   website, and a free account has a message limit. The shortcut sends one
   message per press.
-- While Live Assist is on, **Hide Window While Screen Is Captured** cannot tell
-  a screen share from the app's own listening, so it does not hide the window.
+- While Live Assist is on, **Hide Window While Screen Is Captured** still
+  hides the window for a Zoom screen share, which it recognises by Zoom's
+  sharing helper. It cannot tell any other app's share from Glassglow's own
+  listening, so for those it does not hide the window.
 - In many places recording or transcribing a conversation needs the consent of
   everyone in it. Tell the people you are talking to.
 
@@ -216,6 +254,7 @@ Things to know:
 | Dictate, press again to send | Control+Option+D |
 | Start or stop Live Assist | Control+Option+A |
 | Send the question just heard | Control+Option+Return |
+| Ask about what is on the screen | Control+Option+S |
 
 | Inside the window | |
 | --- | --- |
@@ -332,6 +371,8 @@ the address of the open chat but none of its text.
 - `Sources/Listen.swift` – system-audio recording, auto-stop and transcription
 - `Sources/Assist.swift` – Live Assist: hearing a call and sending its questions
 - `Sources/QuestionGate.swift` – the rule for when a question has been asked
+- `Sources/MicStream.swift` – Live Assist: transcribing what you say yourself
+- `Sources/ScreenAsk.swift` – sending a picture of the screen with a question
 - `Sources/WhisperTranscriber.swift` – Whisper transcription for Live Assist
 - `tools/build-whisper.sh` – fetches and builds whisper.cpp
 - `make_icon.swift` – draws the app icon
