@@ -116,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     let assist = LiveAssist()
     var assistItem: NSMenuItem?
     var assistAutoItem: NSMenuItem?
+    var assistWhisperItem: NSMenuItem?
     var assistButton: NSButton?
     /// The notes have gone to the assistant in this Live Assist session.
     var assistPrimed = false

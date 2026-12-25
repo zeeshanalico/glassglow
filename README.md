@@ -59,6 +59,14 @@ cp -R "Glassglow.app" /Applications/
 `build.sh` compiles the Swift sources, draws the icon and signs the app for
 local use. It produces `Glassglow.app` next to the script.
 
+This branch transcribes Live Assist with Whisper, so the first build also
+fetches and builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) into
+`third_party/` (about a minute and a half). That needs CMake:
+
+```bash
+brew install cmake
+```
+
 ## First run
 
 1. Open **Glassglow** from Applications.
@@ -169,14 +177,25 @@ question as background. Small talk ("can you hear me?") is ignored. The same
 question is not sent twice. Control+Option+Return always sends whatever has
 been heard, question or not.
 
+Transcription is done by a Whisper model (small, quantised) running on your
+Mac. The first time Live Assist starts it downloads the model, 190 MB, into
+`~/Library/Application Support/Glassglow/models`. Turn off **Assist →
+Transcribe with Whisper** to use macOS's own speech recognition instead, which
+needs no download and almost no memory.
+
+Measured on a MacBook Air M1 with 8 GB, on one spoken sample: with Whisper a
+question was picked up 1.0 to 1.5 seconds after the speaker stopped, with
+macOS's recogniser about 2 seconds. Whisper added about 250 MB to the app's
+memory while listening, and took 12 seconds to load the very first time and
+under a second after that. Neither has been measured on a real call.
+
 Things to know:
 
 - Speech is turned into text on your Mac. Only the question's text goes to
   ChatGPT or Google, as a message from you.
 - Only the Mac's sound is heard, never your microphone, so your own voice is
   not transcribed. Anything else the Mac plays (a video, music with words) is.
-- A question is sent about two seconds after the speaker stops, measured on a
-  spoken sample. The answer then takes as long as the site takes.
+- After the question is sent, the answer takes as long as the site takes.
 - If you are typing in the box yourself, a question is not sent over your text.
 - The first question of a session carries your notes and a short instruction
   on how to answer, so it is a longer message.
@@ -313,6 +332,8 @@ the address of the open chat but none of its text.
 - `Sources/Listen.swift` – system-audio recording, auto-stop and transcription
 - `Sources/Assist.swift` – Live Assist: hearing a call and sending its questions
 - `Sources/QuestionGate.swift` – the rule for when a question has been asked
+- `Sources/WhisperTranscriber.swift` – Whisper transcription for Live Assist
+- `tools/build-whisper.sh` – fetches and builds whisper.cpp
 - `make_icon.swift` – draws the app icon
 - `tests/` – Playwright tests for the page script
 

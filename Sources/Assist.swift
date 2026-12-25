@@ -27,11 +27,13 @@ final class LiveAssist {
     private let tapWork = DispatchQueue(label: "glass.assist.tap", qos: .userInitiated)
 
     // Used only on `queue`.
-    private var feeding: LiveTranscriber?
+    private var feeding: SpeechStream?
     private var format: AVAudioFormat?
 
     // Used only on the main thread.
-    private var transcriber: LiveTranscriber?
+    private var transcriber: SpeechStream?
+    /// Transcribe with the Whisper model in place of macOS's own recogniser.
+    var useWhisper = false
     private var segment = 0
     private var text = ""
     private var lastChange = Date()
@@ -95,6 +97,25 @@ final class LiveAssist {
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         }
+        // Whisper takes a few seconds to load; nothing is listened to before it is ready.
+        if useWhisper {
+            onStatus?("Loading the Whisper model…", false)
+            let model = WhisperModel.shared
+            model.work.async {
+                let loaded = model.load()
+                DispatchQueue.main.async {
+                    guard self.running, mine == self.session else { return }
+                    if !loaded { self.useWhisper = false }
+                    self.begin(file, ready)
+                }
+            }
+            return
+        }
+        begin(file, ready)
+    }
+
+    private func begin(_ file: URL?, _ ready: @escaping (AVAudioFormat?, String?) -> Void) {
+        startedAt = Date()
         if let file = file { return startFile(file, ready) }
         tapWork.async {
             var problem: String?
@@ -115,6 +136,7 @@ final class LiveAssist {
         transcriber?.cancel(); transcriber = nil
         queue.async { self.feeding = nil }
         tapWork.async { self.tap.stop() }
+        if useWhisper { WhisperModel.shared.unload() }
         text = ""; held = nil; background = []
         onStatus?("", false)
     }
@@ -189,7 +211,7 @@ final class LiveAssist {
         lastChange = Date()
         segment += 1
         let mine = segment
-        let next = LiveTranscriber(queue: queue)
+        let next: SpeechStream = useWhisper ? WhisperTranscriber(queue: queue) : LiveTranscriber(queue: queue)
         next.onText = { [weak self] heard in
             guard let self = self, self.running, mine == self.segment else { return }
             let trimmed = heard.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -317,6 +339,43 @@ extension AppDelegate {
         set { defaults.set(newValue, forKey: "assistNotes") }
     }
 
+    /// Whisper is this build's recogniser unless it is switched off.
+    var assistWhisper: Bool {
+        get { defaults.object(forKey: "assistWhisper") == nil ? true : defaults.bool(forKey: "assistWhisper") }
+        set { defaults.set(newValue, forKey: "assistWhisper") }
+    }
+
+    @objc func toggleAssistWhisper() {
+        if assist.running { return flash("Stop Live Assist to change how it transcribes", seconds: 4) }
+        assistWhisper.toggle()
+        refreshAssist()
+        flash(assistWhisper ? "Live Assist will transcribe with Whisper" : "Live Assist will transcribe with macOS", seconds: 3)
+    }
+
+    /// Starts listening, fetching the Whisper model first if it is wanted and missing.
+    func startAssist() {
+        assist.auto = assistAuto
+        assist.useWhisper = assistWhisper
+        guard assistWhisper, !WhisperModel.isDownloaded else {
+            assist.start()
+            return refreshAssist()
+        }
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.stringValue = "Downloading the Whisper model (190 MB)…"
+        WhisperModel.shared.fetch(progress: { [weak self] fraction in
+            self?.statusLabel.stringValue = "Downloading the Whisper model… \(Int(fraction * 100))%"
+        }, done: { [weak self] problem in
+            guard let self = self else { return }
+            if let problem = problem {
+                // Listening still starts, with the recogniser that needs no download.
+                self.flash(problem + ". Using macOS transcription", seconds: 6)
+                self.assist.useWhisper = false
+            }
+            self.assist.start()
+            self.refreshAssist()
+        })
+    }
+
     func setUpAssist() {
         assist.auto = assistAuto
         assist.onStatus = { [weak self] line, hearing in
@@ -335,6 +394,7 @@ extension AppDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
                 self.assist.auto = true
                 self.assistPrimed = false
+                self.assist.useWhisper = environment["GLASS_DEBUG_ASSIST_WHISPER"] != nil
                 self.assist.start()
                 self.refreshAssist()
             }
@@ -343,6 +403,7 @@ extension AppDelegate {
             if environment["GLASS_DEBUG_ASSIST_AUTO"] != nil { assist.auto = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + (Double(environment["GLASS_DEBUG_ASSIST_DELAY"] ?? "") ?? 6)) {
                 self.assistPrimed = false
+                self.assist.useWhisper = environment["GLASS_DEBUG_ASSIST_WHISPER"] != nil
                 self.assist.start(file: URL(fileURLWithPath: path))
                 self.refreshAssist()
             }
@@ -353,6 +414,7 @@ extension AppDelegate {
         let on = assist.running
         assistItem?.title = on ? "Stop Live Assist" : "Start Live Assist"
         assistAutoItem?.state = assistAuto ? .on : .off
+        assistWhisperItem?.state = assistWhisper ? .on : .off
         if let button = assistButton {
             setSymbol(button, on ? "ear.fill" : "ear", tint: on ? .controlAccentColor : .secondaryLabelColor)
         }
@@ -369,8 +431,7 @@ extension AppDelegate {
             // The two would both act on the same sound.
             if autoListen { assistPausedAutoListen = true; listener.setAutoListen(false) }
             assistPrimed = false
-            assist.auto = assistAuto
-            assist.start()
+            startAssist()
         }
         refreshAssist()
     }

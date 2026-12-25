@@ -118,6 +118,8 @@ extension AppDelegate {
         assistMenu.addItem(.separator())
         assistAutoItem = assistMenu.addItem(withTitle: "Answer Questions Automatically", action: #selector(toggleAssistAuto), keyEquivalent: "")
         assistAutoItem?.toolTip = "Sends each finished question from your account without waiting for the shortcut."
+        assistWhisperItem = assistMenu.addItem(withTitle: "Transcribe with Whisper", action: #selector(toggleAssistWhisper), keyEquivalent: "")
+        assistWhisperItem?.toolTip = "Uses a Whisper model on this Mac (a 190 MB download the first time). Off uses macOS's own speech recognition."
         assistMenu.addItem(withTitle: "Notes for Live Assist…", action: #selector(showAssistNotes), keyEquivalent: "")
         main.addItem(submenu(assistMenu, title: "Assist"))
 

@@ -10,8 +10,17 @@ trap 'rm -rf "$WORK"' EXIT
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
+# Whisper (for Live Assist) is built once into third_party/.
+W="third_party/build"
+[ -f "$W/src/libwhisper.a" ] || ./tools/build-whisper.sh
+
 swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/Glassglow" Sources/*.swift \
-    -framework Cocoa -framework WebKit -framework Carbon -framework ServiceManagement
+    -import-objc-header Sources/WhisperBridge.h \
+    -I third_party/whisper.cpp/include -I third_party/whisper.cpp/ggml/include \
+    -L "$W/src" -L "$W/ggml/src" -L "$W/ggml/src/ggml-metal" -L "$W/ggml/src/ggml-blas" \
+    -lwhisper -lggml -lggml-cpu -lggml-metal -lggml-blas -lggml-base -lc++ \
+    -framework Cocoa -framework WebKit -framework Carbon -framework ServiceManagement \
+    -framework Accelerate -framework Metal -framework MetalKit
 
 cp Info.plist "$APP/Contents/Info.plist"
 
