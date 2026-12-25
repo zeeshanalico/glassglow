@@ -175,7 +175,10 @@ final class LiveAssist {
     private func receive(_ buffer: AVAudioPCMBuffer) {
         feeding?.feed(buffer)
         if rmsLevel(buffer) > loudLevel {
-            DispatchQueue.main.async { self.lastSound = Date(); self.heardAnySound = true }
+            DispatchQueue.main.async {
+                if !self.heardAnySound { dlog("assist: first sound heard") }
+                self.lastSound = Date(); self.heardAnySound = true
+            }
         }
     }
 
@@ -328,6 +331,14 @@ extension AppDelegate {
         }
         assist.isOwnSoundPlaying = listener.isOwnSoundPlaying
         refreshAssist()
+        if environment["GLASS_DEBUG_ASSIST_LIVE"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                self.assist.auto = true
+                self.assistPrimed = false
+                self.assist.start()
+                self.refreshAssist()
+            }
+        }
         if let path = environment["GLASS_DEBUG_ASSIST_FILE"] {
             if environment["GLASS_DEBUG_ASSIST_AUTO"] != nil { assist.auto = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + (Double(environment["GLASS_DEBUG_ASSIST_DELAY"] ?? "") ?? 6)) {
