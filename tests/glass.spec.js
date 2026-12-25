@@ -1184,6 +1184,22 @@ test.describe('Ask About the Screen: attaching a picture', () => {
     expect(await page.evaluate(() => window.__pasted)).toEqual(['screen.jpg']);
   });
 
+  test('with a picture attached, the text is given time to register before send is pressed', async ({ page }) => {
+    await open(page);
+    // Like ChatGPT with a picture attached: send is usable while the box is
+    // still empty, and the page learns of typed text a moment after it lands.
+    await page.evaluate(() => {
+      const box = document.querySelector('form textarea'), send = document.querySelector('form .send');
+      send.disabled = false;
+      let known = '';
+      box.addEventListener('input', () => setTimeout(() => { known = box.value; }, 150));
+      window.__asked = [];
+      send.addEventListener('click', () => window.__asked.push(known));
+    });
+    expect(await page.evaluate(() => window.__glass.ask('What does this show?', 3000))).toBe('sent');
+    expect(await page.evaluate(() => window.__asked)).toEqual(['What does this show?']);
+  });
+
   test('a page with nowhere to put a picture says so', async ({ page }) => {
     await open(page);
     expect(await page.evaluate((p) => window.__glass.attach(p, 'screen.jpg', 'image/jpeg'), picture)).toBe('no-file');

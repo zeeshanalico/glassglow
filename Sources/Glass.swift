@@ -1225,14 +1225,17 @@ let glassScript = #"""
   // or the shortcut again: text you type yourself is never sent for you.
   let sendWait = 0;
   addEventListener('keydown', (e) => { if (e.isTrusted) sendWait++; }, true);
+  function sendButton() {
+    let b = null;
+    for (let p = inputBox(); p && !b; p = p.parentElement) b = [...p.querySelectorAll(SEND)].find(usable) || null;
+    return b;
+  }
   async function sendWhenReady(limit) {
     const mine = ++sendWait;
     for (const t0 = performance.now(); performance.now() - t0 < limit;) {
       if (mine !== sendWait) return false;
       if (inputText()) {
-        const el = inputBox();
-        let b = null;
-        for (let p = el; p && !b; p = p.parentElement) b = [...p.querySelectorAll(SEND)].find(usable) || null;
+        const b = sendButton();
         if (b) { b.click(); return true; }
       }
       await new Promise((r) => setTimeout(r, 150));
@@ -1274,11 +1277,16 @@ let glassScript = #"""
     if (!el || !el.offsetWidth) return 'no-input';
     const there = inputText();
     if (there && there !== asked) return 'draft';
+    // With a picture attached the page will send before any text is typed, and
+    // it takes a moment to notice new text: pressing send at once would send
+    // the picture alone and leave the text behind.
+    const early = !!sendButton();
     el.focus();
     if (el.isContentEditable) getSelection().selectAllChildren(el);
     else el.setSelectionRange(0, el.value.length);
     if (!document.execCommand('insertText', false, text)) return 'failed';
     asked = inputText();
+    if (early) await new Promise((r) => setTimeout(r, 400));
     if (!(await sendWhenReady(limit || 20000))) return 'typed';
     asked = '';
     return 'sent';
