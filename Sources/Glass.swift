@@ -1265,6 +1265,25 @@ let glassScript = #"""
     return 'started';
   };
 
+  // Live Assist: a question heard on a call is typed into the input box and
+  // sent. Text you are writing yourself is never sent or written over; a
+  // question that could not be sent earlier is replaced by the newer one.
+  let asked = '';
+  G.ask = async (text, limit) => {
+    const el = inputBox();
+    if (!el || !el.offsetWidth) return 'no-input';
+    const there = inputText();
+    if (there && there !== asked) return 'draft';
+    el.focus();
+    if (el.isContentEditable) getSelection().selectAllChildren(el);
+    else el.setSelectionRange(0, el.value.length);
+    if (!document.execCommand('insertText', false, text)) return 'failed';
+    asked = inputText();
+    if (!(await sendWhenReady(limit || 20000))) return 'typed';
+    asked = '';
+    return 'sent';
+  };
+
   // Is the page still the one this script was written for? ChatGPT and Google
   // change without notice; when a piece this script leans on is gone, the app
   // says so instead of quietly looking wrong. Only a chat page that has had

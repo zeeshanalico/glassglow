@@ -80,7 +80,8 @@ extension AppDelegate {
     /// use the indicator alone proves nothing, and only a known sharing
     /// helper (Zoom's) counts.
     func screenIsCaptured() -> Bool {
-        if listener.state == .recording { return false } // the app's own Listen feature
+        // The app's own listening lights the same indicator as a capture.
+        if listener.state == .recording || assist.running { return false }
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         var indicator = false, helper = false
         for w in all {

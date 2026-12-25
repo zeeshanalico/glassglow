@@ -1144,3 +1144,77 @@ test.describe('regressions: Google microphone stays inside the strip', () => {
     expect(box.text.right).toBeLessThanOrEqual(box.mic.left + 0.5);
   });
 });
+
+test.describe('Live Assist: putting a heard question to the assistant', () => {
+  // Records what the page's send button was pressed with.
+  const watchSend = (page, selector) => page.evaluate((selector) => {
+    window.__asked = [];
+    const box = document.querySelector('textarea');
+    document.querySelector(selector).addEventListener('click', () => { window.__asked.push(box.value); box.value = ''; });
+  }, selector);
+
+  test('the question is typed into the empty box and sent', async ({ page }) => {
+    await open(page, { zen: true });
+    await page.waitForSelector('form[data-glass-strip]', { state: 'attached' });
+    await watchSend(page, 'form .send');
+    expect(await page.evaluate(() => window.__glass.ask('What is a mutex?', 3000))).toBe('sent');
+    expect(await page.evaluate(() => window.__asked)).toEqual(['What is a mutex?']);
+  });
+
+  test('text you are writing yourself is neither sent nor written over', async ({ page }) => {
+    await open(page);
+    await watchSend(page, 'form .send');
+    await page.fill('form textarea', 'my own half-written message');
+    expect(await page.evaluate(() => window.__glass.ask('What is a mutex?', 1000))).toBe('draft');
+    expect(await page.evaluate(() => window.__asked)).toEqual([]);
+    expect(await page.inputValue('form textarea')).toBe('my own half-written message');
+  });
+
+  test('while the page will not send, the question waits in the box, and a newer one replaces it', async ({ page }) => {
+    await open(page);
+    await watchSend(page, 'form .send');
+    // Like the page while an answer is still streaming: no usable send button.
+    await page.evaluate(() => { document.querySelector('form .send').disabled = true; });
+    expect(await page.evaluate(() => window.__glass.ask('First question?', 600))).toBe('typed');
+    expect(await page.inputValue('form textarea')).toBe('First question?');
+    await page.evaluate(() => { document.querySelector('form .send').disabled = false; });
+    expect(await page.evaluate(() => window.__glass.ask('Second question?', 3000))).toBe('sent');
+    expect(await page.evaluate(() => window.__asked)).toEqual(['Second question?']);
+  });
+
+  test('it sends as soon as a streaming answer ends', async ({ page }) => {
+    await open(page);
+    await watchSend(page, 'form .send');
+    await page.evaluate(() => {
+      const send = document.querySelector('form .send');
+      send.disabled = true;
+      setTimeout(() => { send.disabled = false; }, 700);
+    });
+    expect(await page.evaluate(() => window.__glass.ask('Why is the sky blue?', 5000))).toBe('sent');
+    expect(await page.evaluate(() => window.__asked)).toEqual(['Why is the sky blue?']);
+  });
+
+  test('a key you press while it waits calls the send off', async ({ page }) => {
+    await open(page);
+    await watchSend(page, 'form .send');
+    await page.evaluate(() => { document.querySelector('form .send').disabled = true; });
+    const asking = page.evaluate(() => window.__glass.ask('Why is the sky blue?', 5000));
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Shift');
+    expect(await asking).toBe('typed');
+    expect(await page.evaluate(() => window.__asked)).toEqual([]);
+  });
+
+  test('on Google it goes through the same box and Send button', async ({ page }) => {
+    await open(page, { fixture: 'google', url: 'https://www.google.com/search?udm=50', zen: true });
+    await page.waitForSelector('[data-glass-gdock]', { state: 'attached' });
+    await watchSend(page, '[aria-label="Send"]');
+    expect(await page.evaluate(() => window.__glass.ask('What is a mutex?', 3000))).toBe('sent');
+    expect(await page.evaluate(() => window.__asked)).toEqual(['What is a mutex?']);
+  });
+
+  test('a page with no input box says so', async ({ page }) => {
+    await open(page, { fixture: 'noInput' });
+    expect(await page.evaluate(() => window.__glass.ask('What is a mutex?', 500))).toBe('no-input');
+  });
+});

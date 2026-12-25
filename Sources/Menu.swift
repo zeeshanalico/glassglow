@@ -108,6 +108,19 @@ extension AppDelegate {
         autoSendItem = listen.addItem(withTitle: "Send Automatically", action: #selector(toggleAutoSend), keyEquivalent: "")
         main.addItem(submenu(listen, title: "Listen"))
 
+        let assistMenu = NSMenu(title: "Assist")
+        assistItem = assistMenu.addItem(withTitle: "Start Live Assist", action: #selector(toggleAssist), keyEquivalent: "a")
+        assistItem?.keyEquivalentModifierMask = [.control, .option]
+        assistItem?.toolTip = "Listens to the sound your Mac plays, such as the other person on a call, and picks out their questions."
+        let answer = assistMenu.addItem(withTitle: "Answer Now", action: #selector(answerNow), keyEquivalent: "\r")
+        answer.keyEquivalentModifierMask = [.control, .option]
+        answer.toolTip = "Sends the question that was just heard, or whatever has been said so far."
+        assistMenu.addItem(.separator())
+        assistAutoItem = assistMenu.addItem(withTitle: "Answer Questions Automatically", action: #selector(toggleAssistAuto), keyEquivalent: "")
+        assistAutoItem?.toolTip = "Sends each finished question from your account without waiting for the shortcut."
+        assistMenu.addItem(withTitle: "Notes for Live Assist…", action: #selector(showAssistNotes), keyEquivalent: "")
+        main.addItem(submenu(assistMenu, title: "Assist"))
+
         let win = NSMenu(title: "Window")
         win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         win.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -223,7 +236,7 @@ extension AppDelegate {
         }
     }
 
-    @objc func newChat() { leavePage { self.webView.load(URLRequest(url: homeURL)) } }
+    @objc func newChat() { assistPrimed = false; leavePage { self.webView.load(URLRequest(url: homeURL)) } }
     @objc func reloadPage() { webView.reload() }
     @objc func goBack() { webView.goBack() }
     @objc func goForward() { webView.goForward() }
@@ -322,6 +335,7 @@ extension AppDelegate {
 
     /// Flips between ChatGPT and Google's AI Mode and opens the chosen one.
     @objc func switchProvider() {
+        assistPrimed = false
         defaults.set(usingGoogle ? "chatgpt" : "google", forKey: "provider")
         refreshProvider()
         flash(providerName, seconds: 1.5)
@@ -359,6 +373,8 @@ extension AppDelegate {
                 switch which {
                 case 2: app.toggleListening()
                 case 3: app.dictateAndSend()
+                case 4: app.toggleAssist()
+                case 5: app.answerNow()
                 default: app.toggleWindow()
                 }
             }
@@ -378,7 +394,16 @@ extension AppDelegate {
         let dictateStatus = RegisterEventHotKey(UInt32(kVK_ANSI_D), UInt32(controlKey | optionKey), dictateID,
                                                 GetApplicationEventTarget(), 0, &dictateRef)
         // A shortcut another app already holds would otherwise just do nothing.
-        let taken = hotKeysTaken([("Space", status), ("R", recordStatus), ("D", dictateStatus)])
+        // Control+Option+A starts and stops Live Assist; Control+Option+Return answers.
+        var assistRef: EventHotKeyRef?
+        let assistStatus = RegisterEventHotKey(UInt32(kVK_ANSI_A), UInt32(controlKey | optionKey),
+                                               EventHotKeyID(signature: OSType(0x474C_4153), id: 4),
+                                               GetApplicationEventTarget(), 0, &assistRef)
+        var answerRef: EventHotKeyRef?
+        let answerStatus = RegisterEventHotKey(UInt32(kVK_Return), UInt32(controlKey | optionKey),
+                                               EventHotKeyID(signature: OSType(0x474C_4153), id: 5),
+                                               GetApplicationEventTarget(), 0, &answerRef)
+        let taken = hotKeysTaken([("Space", status), ("R", recordStatus), ("D", dictateStatus), ("A", assistStatus), ("Return", answerStatus)])
         if !taken.isEmpty {
             NSLog("Glassglow: could not register global shortcuts: %@", taken.joined(separator: ", "))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in

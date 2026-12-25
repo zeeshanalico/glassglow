@@ -113,6 +113,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var loadingObservation: NSKeyValueObservation?
 
     let listener = Listener()
+    let assist = LiveAssist()
+    var assistItem: NSMenuItem?
+    var assistAutoItem: NSMenuItem?
+    var assistButton: NSButton?
+    /// The notes have gone to the assistant in this Live Assist session.
+    var assistPrimed = false
+    var assistPausedAutoListen = false
+    var notesWindow: NSWindow?
+    var notesText: NSTextView?
     var ranListenTests = false
     var ranDebugAfterLoad = false
     var wentToSecondURL = false
@@ -225,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     // MARK: Launch
 
     func applicationWillTerminate(_ notification: Notification) {
+        assist.stop()
         listener.cancel() // stops the tap and removes a half-made recording
     }
 
@@ -244,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         buildWindow()
         buildMenu()
         setUpListener()
+        setUpAssist()
         watchCursor()
         registerHotKey()
         startUpdateChecks()
@@ -370,15 +381,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let lookButton = titleButton("circle.lefthalf.filled", "Background opacity and blur", #selector(showLookControls(_:)))
         zenButton = titleButton("leaf", "Zen mode (Ctrl+Cmd+Z)", #selector(toggleZen))
         recordButton = titleButton("record.circle", "Record the Mac's sound and add it to the chat (Ctrl+Option+R)", #selector(toggleListening))
+        let earButton = titleButton("ear", "Live Assist: listen to a call and answer its questions (Ctrl+Option+A)", #selector(toggleAssist))
+        assistButton = earButton
         textButton = titleButton("textformat", "Text colour", #selector(cycleTextMode))
         providerButton = titleButton("arrow.left.arrow.right", "Switch between ChatGPT and Google", #selector(switchProvider))
-        let stack = NSStackView(views: [spinner, providerButton, sidebarButton, lookButton, textButton, zenButton, recordButton])
+        let stack = NSStackView(views: [spinner, providerButton, sidebarButton, lookButton, textButton, zenButton, recordButton, earButton])
         stack.orientation = .horizontal
         stack.spacing = 4
         stack.alignment = .centerY
         stack.translatesAutoresizingMaskIntoConstraints = false
         // A title-bar accessory needs a fixed-size view to lay out in.
-        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 208, height: 28))
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 236, height: 28))
         holder.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -10),

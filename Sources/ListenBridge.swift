@@ -63,10 +63,14 @@ extension AppDelegate {
         autoSendItem.state = autoSend ? .on : .off
     }
 
-    @objc func toggleListening() { listener.toggle() }
+    @objc func toggleListening() {
+        if assist.running { return flash("Live Assist is listening. Stop it to make a recording", seconds: 4) }
+        listener.toggle()
+    }
     @objc func cancelListening() { listener.cancel() }
 
     @objc func toggleAutoListen() {
+        if assist.running { return flash("Live Assist is listening. Stop it to change this", seconds: 4) }
         autoListen.toggle()
         // If the Mac's sound can't be tapped, the setting goes back off.
         listener.setAutoListen(autoListen)

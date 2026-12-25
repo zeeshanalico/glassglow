@@ -143,6 +143,51 @@ is in use, which is most calls, only Zoom's own sharing helper is recognised; in
 Meet or Teams with your microphone on the window does not hide by itself. And
 the window is on screen for about two seconds after a capture starts.
 
+### Live Assist
+
+Live Assist listens to the sound your Mac is playing, such as the other person
+on a call, and puts their questions to ChatGPT or Google from the account you
+are signed in to. It needs no API key. It is for conversations where everyone
+knows a tool is helping: practice interviews, your own meetings, lectures.
+
+1. Choose **Assist → Notes for Live Assist…** and write your background, the
+   role, and how you want answers. This is optional.
+2. Press Control+Option+A, or the ear button in the title bar. The status line
+   shows the words as they are heard.
+3. When a question has been heard the status line shows it. Press
+   Control+Option+Return to send it. The answer appears in the chat.
+
+Turn on **Assist → Answer Questions Automatically** to send each question
+without pressing anything. It is off to begin with.
+
+How it decides what a question is: it waits for the speaker to pause (about a
+second after something shaped like a question, longer after anything else).
+A sentence that ends in a question mark, starts with a word like what, how, can
+or explain, or contains "tell me about" or "walk me through" counts as a
+question. Statements are kept for a minute and sent along with the next
+question as background. Small talk ("can you hear me?") is ignored. The same
+question is not sent twice. Control+Option+Return always sends whatever has
+been heard, question or not.
+
+Things to know:
+
+- Speech is turned into text on your Mac. Only the question's text goes to
+  ChatGPT or Google, as a message from you.
+- Only the Mac's sound is heard, never your microphone, so your own voice is
+  not transcribed. Anything else the Mac plays (a video, music with words) is.
+- A question is sent about two seconds after the speaker stops, measured on a
+  spoken sample. The answer then takes as long as the site takes.
+- If you are typing in the box yourself, a question is not sent over your text.
+- The first question of a session carries your notes and a short instruction
+  on how to answer, so it is a longer message.
+- Sending messages automatically is against OpenAI's terms for ChatGPT's
+  website, and a free account has a message limit. The shortcut sends one
+  message per press.
+- While Live Assist is on, **Hide Window While Screen Is Captured** cannot tell
+  a screen share from the app's own listening, so it does not hide the window.
+- In many places recording or transcribing a conversation needs the consent of
+  everyone in it. Tell the people you are talking to.
+
 ### All shortcuts
 
 | From any app | |
@@ -150,6 +195,8 @@ the window is on screen for about two seconds after a capture starts.
 | Show or hide Glassglow | Control+Option+Space |
 | Start or stop recording the Mac's sound | Control+Option+R |
 | Dictate, press again to send | Control+Option+D |
+| Start or stop Live Assist | Control+Option+A |
+| Send the question just heard | Control+Option+Return |
 
 | Inside the window | |
 | --- | --- |
@@ -223,12 +270,18 @@ cd tests && npm test
 
 They check the clear backgrounds, message bubbles, input box, opacity slider,
 zen mode, text colour and the sidebar toggle in signed-in, signed-out and wide layouts,
-Google's AI Mode, the dictate shortcut, and a set of `regressions:` groups with one
+Google's AI Mode, the dictate shortcut, sending a Live Assist question, and a set of `regressions:` groups with one
 test per bug that was fixed, so a failure names what came back. The native parts
 (title-bar buttons, blur, recording, dragging, hiding from screen sharing) are not
 covered by them.
 
-Run them with the display awake and unlocked: the mouse tests stall while the
+The rule that decides when Live Assist answers has its own check:
+
+```bash
+swiftc -parse-as-library -o /tmp/gatetest tools/gatetest.swift Sources/QuestionGate.swift && /tmp/gatetest
+```
+
+Run the Playwright tests with the display awake and unlocked: the mouse tests stall while the
 screen is asleep.
 
 ## Troubleshooting
@@ -258,6 +311,8 @@ the address of the open chat but none of its text.
 - `Sources/Debug.swift` – development checks (only run when asked for by environment variable)
 - `Sources/Glass.swift` – the script injected into ChatGPT's page
 - `Sources/Listen.swift` – system-audio recording, auto-stop and transcription
+- `Sources/Assist.swift` – Live Assist: hearing a call and sending its questions
+- `Sources/QuestionGate.swift` – the rule for when a question has been asked
 - `make_icon.swift` – draws the app icon
 - `tests/` – Playwright tests for the page script
 
