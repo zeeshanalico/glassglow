@@ -931,6 +931,26 @@ test.describe('regressions: dictate shortcut', () => {
   });
 });
 
+test.describe('regressions: Google input box', () => {
+  test('on Google in zen a long message scrolls inside the box and stays in the window', async ({ page }) => {
+    await open(page, { fixture: 'google', url: 'https://www.google.com/search?udm=50', zen: true });
+    await page.waitForSelector('[data-glass-gcell="text"]', { state: 'attached' });
+    const box = await page.evaluate(() => {
+      // Like Google, which makes the box as tall as its text.
+      const t = document.querySelector('[data-glass-gcell="text"] textarea');
+      t.style.height = '900px';
+      const cell = t.closest('[data-glass-gcell="text"]');
+      cell.scrollTop = 9999;
+      const r = cell.getBoundingClientRect();
+      return { height: r.height, top: r.top, bottom: r.bottom, scrolled: cell.scrollTop, window: innerHeight };
+    });
+    expect(box.height).toBeLessThanOrEqual(200);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.bottom).toBeLessThanOrEqual(box.window);
+    expect(box.scrolled).toBeGreaterThan(500);
+  });
+});
+
 test.describe('regressions: ChatGPT zen', () => {
   test('the hidden top bar takes no clicks, so the window can be dragged there', async ({ page }) => {
     await open(page, { zen: true });

@@ -194,6 +194,9 @@ let glassScript = #"""
           '-webkit-mask-image:none !important;mask-image:none !important}' +
           '[data-glass-gcell="text"] > :not(textarea):not(:has(textarea)){display:none !important}' +
           '[data-glass-gcell="text"] textarea{width:100% !important}' +
+          // Google grows the box with the text. Past a few lines it scrolls
+          // instead, or a long message would run off the bottom of the window.
+          '[data-glass-gcell="text"]{max-height:min(40vh, 200px) !important;overflow-y:auto !important;overscroll-behavior:contain !important}' +
           '[data-glass-gcell="keep"]{flex:none !important;display:flex !important;align-items:center !important;margin:0 !important;padding:0 !important}' +
           // Google places these cells itself at times (absolute, shifted by a
           // transform), which lifts the microphone out of the strip. In the
